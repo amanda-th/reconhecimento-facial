@@ -18,19 +18,18 @@ BLOCO = 3
 GRID_X = 5
 GRID_Y = 5
 TAM_REGIAO = 3 * BLOCO
-BINS = 59 # Reduzido de 256 para 59 padrões uniformes
-TAMANHO_VETOR = GRID_X * GRID_Y * BINS # Agora é 1475 em vez de 6400
+BINS = 59 
+TAMANHO_VETOR = GRID_X * GRID_Y * BINS 
 
 pasta_processadas = 'imagens_processadas'
 caminho_esp32 = os.path.join('esp-main', 'banco_rostos.h') 
 
-pasta_brutas = 'rostos_brutos'   # recorte cinza SEM filtro, com margem (para testar alinhamento etc. sem refotografar)
+pasta_brutas = 'rostos_brutos'
 
 if not os.path.exists(pasta_processadas):
     os.makedirs(pasta_processadas)
 os.makedirs(pasta_brutas, exist_ok=True)
 
-# Tabela de tradução de 256 padrões para 59 padrões uniformes
 def _tabela_uniforme():
     def trans(c):
         b = [(c >> i) & 1 for i in range(8)]
@@ -71,28 +70,31 @@ def extrair_nome(caminho_arquivo):
     nome_base = re.sub(r'\d+', '', nome_base)
     return nome_base.lower()
 
-def soma_bloco(integral, x, y, tamanho):
-    return (int(integral[y + tamanho, x + tamanho]) - int(integral[y, x + tamanho]) - 
-            int(integral[y + tamanho, x]) + int(integral[y, x]))
-
+# OTIMIZAÇÃO: MB-LBP totalmente vetorizado com NumPy (Extremamente Rápido)
 def extrair_lbph(img_gray):
-    integral = cv2.integral(img_gray)
-    resultado = np.zeros((HEIGHT, WIDTH), dtype=np.uint8)
+    integral = cv2.integral(img_gray).astype(np.int32)
+    
+    # Cria uma matriz com a soma de todos os blocos de uma vez só
+    S = integral[BLOCO:, BLOCO:] - integral[:-BLOCO, BLOCO:] - integral[BLOCO:, :-BLOCO] + integral[:-BLOCO, :-BLOCO]
+    
+    out_h = HEIGHT - TAM_REGIAO + 1
+    out_w = WIDTH - TAM_REGIAO + 1
+    
+    soma_centro = S[BLOCO : BLOCO + out_h, BLOCO : BLOCO + out_w]
+    codigo = np.zeros((out_h, out_w), dtype=np.uint8)
     
     dx = [0, 1, 2, 2, 2, 1, 0, 0]
     dy = [0, 0, 0, 1, 2, 2, 2, 1]
     
-    for y in range(HEIGHT - TAM_REGIAO + 1):
-        for x in range(WIDTH - TAM_REGIAO + 1):
-            cx, cy = x + BLOCO, y + BLOCO
-            soma_centro = soma_bloco(integral, cx, cy, BLOCO)
-            codigo = 0
-            for i in range(8):
-                nx, ny = x + dx[i]*BLOCO, y + dy[i]*BLOCO
-                if soma_bloco(integral, nx, ny, BLOCO) >= soma_centro:
-                    codigo |= (1 << i)
-            # Converte o código direto pela tabela
-            resultado[y + TAM_REGIAO//2, x + TAM_REGIAO//2] = TAB59[codigo]
+    # Compara o bloco central com os 8 vizinhos usando máscaras booleanas
+    for i in range(8):
+        nx, ny = dx[i] * BLOCO, dy[i] * BLOCO
+        soma_vizinho = S[ny : ny + out_h, nx : nx + out_w]
+        codigo |= ((soma_vizinho >= soma_centro).astype(np.uint8) << i)
+        
+    resultado = np.zeros((HEIGHT, WIDTH), dtype=np.uint8)
+    # TAB59[codigo] substitui os valores binários pelo equivalente uniforme instantaneamente
+    resultado[TAM_REGIAO//2 : TAM_REGIAO//2 + out_h, TAM_REGIAO//2 : TAM_REGIAO//2 + out_w] = TAB59[codigo]
 
     vetor_lbph = np.zeros(TAMANHO_VETOR, dtype=np.float64)
     w_bloco, h_bloco = WIDTH // GRID_X, HEIGHT // GRID_Y
@@ -107,15 +109,12 @@ def extrair_lbph(img_gray):
             bloco_recorte = resultado[y_inicio:y_fim, x_inicio:x_fim]
             hist, _ = np.histogram(bloco_recorte, bins=BINS, range=(0, BINS))
             
-            # Normalização (L1)
             soma = hist.sum()
             if soma > 0:
-                hist_norm = hist.astype(np.float64) / soma
+                vetor_lbph[offset : offset + BINS] = hist.astype(np.float64) / soma
             else:
-                hist_norm = hist.astype(np.float64)
+                vetor_lbph[offset : offset + BINS] = hist.astype(np.float64)
                 
-            vetor_lbph[offset : offset + BINS] = hist_norm
-            
     return vetor_lbph
 
 # =========================================================================
@@ -132,14 +131,24 @@ nome_usuario = nome_usuario.strip()
 
 pasta_script = os.path.dirname(os.path.abspath(__file__))
 caminho_cascade = os.path.join(pasta_script, 'haarcascade_frontalface_default.xml')
-cap = cv2.VideoCapture(0)
+
+cap = cv2.VideoCapture(0, cv2.CAP_DSHOW) # Mantido o DSHOW para subir rápido no Windows
+cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+
 face_cascade = cv2.CascadeClassifier(caminho_cascade)
 
 print(f"\n[1/3] CAPTURANDO FOTOS PARA: {nome_usuario}")
 print("Pressione 'c' para tirar a foto (faça umas 5 ou 6). Pressione 'q' quando terminar.")
 
 contador = 1
-carimbo = datetime.now().strftime("%Y%m%d%H%M%S")   # nomes unicos: nao sobrescreve cadastros antigos
+carimbo = datetime.now().strftime("%Y%m%d%H%M%S")   
+
+# Base do PiP
+tamanho_pip = 128
+pip_atual = np.zeros((tamanho_pip, tamanho_pip, 3), dtype=np.uint8)
+cv2.putText(pip_atual, "SEM ROSTO", (25, 64), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+
 while True:
     ret, frame = cap.read()
     if not ret: break
@@ -150,24 +159,54 @@ while True:
     recorte_bruto = None
 
     if len(faces) > 0:
-        (x, y, w, h) = faces[0]
+        # Pega a face com maior área (evita bugar pegando rosto no fundo)
+        maior_rosto = max(faces, key=lambda rect: rect[2] * rect[3])
+        (x, y, w, h) = maior_rosto
+        
         pad = int(0.25 * w)
         py0, py1 = max(0, y - pad), min(gray.shape[0], y + h + pad)
         px0, px1 = max(0, x - pad), min(gray.shape[1], x + w + pad)
         recorte_bruto = gray[py0:py1, px0:px1].copy()
-        caixa_rel = (x - px0, y - py0, w, h)   # onde esta a caixa do Haar dentro do recorte com margem
+        caixa_rel = (x - px0, y - py0, w, h)   
+        
         rosto_cortado = gray[y:y+h, x:x+w]
-        resized = cv2.resize(rosto_cortado, (WIDTH, HEIGHT))
+        resized = cv2.resize(
+            rosto_cortado,
+            (WIDTH, HEIGHT),
+            interpolation=cv2.INTER_AREA
+        )
         imagem_processada = aplicar_tan_triggs(resized)
         
+        # Desenha a caixa verde na tela principal
         cv2.rectangle(frame, (x, y), (x+w, y+h), (0, 255, 0), 2)
-        cv2.imshow("Processado (ESP32)", imagem_processada)
+        
+        # Atualiza o PiP com o rosto processado
+        pip_bgr = cv2.cvtColor(imagem_processada, cv2.COLOR_GRAY2BGR)
+        pip_atual = cv2.resize(pip_bgr, (tamanho_pip, tamanho_pip))
+    else:
+        # Volta pro "SEM ROSTO" se perder a detecção
+        pip_atual = np.zeros((tamanho_pip, tamanho_pip, 3), dtype=np.uint8)
+        cv2.putText(pip_atual, "SEM ROSTO", (25, 64), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
     
-    cv2.imshow("Captura", frame)
+    # Desenha o PiP no frame principal
+    H, W = frame.shape[:2]
+    x_pip = W - tamanho_pip - 20
+    y_pip = 20
+    frame[y_pip:y_pip+tamanho_pip, x_pip:x_pip+tamanho_pip] = pip_atual
+    cv2.rectangle(frame, (x_pip, y_pip), (x_pip+tamanho_pip, y_pip+tamanho_pip), (255, 255, 255), 1)
+    cv2.putText(frame, "VISAO LBP", (x_pip, y_pip - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 255), 1)
+
+    # Textos da interface de cadastro
+    cv2.putText(frame, "CADASTRAR PESSOA", (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (100, 220, 50), 2)
+    cv2.putText(frame, f"ALVO: {nome_usuario.upper()}", (10, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+    cv2.putText(frame, f"FOTOS SALVAS: {contador - 1}", (10, 75), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 200, 255), 1)
+
+    # Exibe a janela única
+    cv2.imshow("CADASTRAR PESSOA", frame)
     key = cv2.waitKey(1) & 0xFF
     
     if key == ord('c') and imagem_processada is not None:
-        arq = f"{nome_usuario}_{carimbo}_{contador}.png"          # PNG: sem perda
+        arq = f"{nome_usuario}_{carimbo}_{contador}.png"          
         cv2.imwrite(os.path.join(pasta_processadas, arq), imagem_processada)
         cv2.imwrite(os.path.join(pasta_brutas, arq), recorte_bruto)
         with open(os.path.join(pasta_brutas, 'caixas.csv'), 'a', newline='') as fcsv:
@@ -196,7 +235,8 @@ for arquivo in arquivos:
     img = cv2.imread(arquivo, cv2.IMREAD_GRAYSCALE)
     if img is None: continue
     
-    img_redimensionada = cv2.resize(img, (WIDTH, HEIGHT))
+    # CORREÇÃO: Faltava o INTER_AREA aqui para ficar matematicamente igual à câmera
+    img_redimensionada = cv2.resize(img, (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA)
     vetor = extrair_lbph(img_redimensionada)
     
     if nome not in agrupamento_pessoas:
@@ -223,7 +263,6 @@ try:
         f.write(f"const int NUM_PESSOAS = {len(nomes)};\n")
         f.write(f"const int NUM_AMOSTRAS = {len(todas_amostras)};\n\n")
         
-        # Injeta a tabela de conversão direto no C++
         f.write("const uint8_t TAB59[256] = {\n    ")
         f.write(", ".join(map(str, TAB59)))
         f.write("\n};\n\n")
@@ -237,11 +276,10 @@ try:
         f.write(", ".join(map(str, labels_amostras)))
         f.write("\n};\n\n")
         
-        f.write("const double banco_rostos[][1475] = {\n")
+        f.write("const float banco_rostos[][1475] = {\n")
         for i, amostra in enumerate(todas_amostras):
             f.write("    {\n        ")
-            # Salva com 4 casas decimais para capturar a fração da normalização
-            valores_str = [f"{val:.4f}" for val in amostra]
+            valores_str = [f"{val:.6f}f" for val in amostra]
             for j in range(0, len(valores_str), 20):
                 linha_valores = ", ".join(valores_str[j:j+20])
                 if j + 20 >= len(valores_str):

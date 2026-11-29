@@ -26,7 +26,7 @@ unsigned long tempoInicioMovimento = 0;
 unsigned long tempoUltimoFechamento = 0;
 
 const unsigned long TEMPO_PERMANENCIA = 5000;
-const unsigned long TEMPO_MOVIMENTO_SERVO = 500; 
+const unsigned long TEMPO_MOVIMENTO_SERVO = 800; 
 const unsigned long TEMPO_COOLDOWN = 3000;
 
 volatile bool solicitarAbertura = false;

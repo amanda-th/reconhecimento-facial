@@ -18,13 +18,13 @@
 #define HEIGHT 64
 #define FRAME_SIZE (WIDTH * HEIGHT)
 
-// Matriz de pesos 5x5 (Multiplicadores para cada região do rosto)
+// Matriz de pesos 5x5
 const float PESOS_REGIAO[25] = {
-    0.5, 1.0, 1.0, 1.0, 0.5, // Linha 0: Testa (fundo e cabelo atrapalham nas bordas)
-    0.5, 2.0, 2.0, 2.0, 0.5, // Linha 1: Olhos e sobrancelhas (Alta importância)
-    0.5, 2.0, 2.0, 2.0, 0.5, // Linha 2: Nariz e centro do rosto (Alta importância)
-    0.5, 1.5, 1.5, 1.5, 0.5, // Linha 3: Boca (Média importância, muda se a pessoa sorrir)
-    0.2, 0.5, 0.5, 0.5, 0.2  // Linha 4: Queixo, barba e pescoço (Área de maior ruído, peso esmagado)
+    0.5f, 1.0f, 1.0f, 1.0f, 0.5f, 
+    0.5f, 2.0f, 2.0f, 2.0f, 0.5f, 
+    0.5f, 2.0f, 2.0f, 2.0f, 0.5f, 
+    0.5f, 1.5f, 1.5f, 1.5f, 0.5f, 
+    0.2f, 0.5f, 0.5f, 0.5f, 0.2f  
 };
 
 // Matrizes globais para processamento na RAM
@@ -53,17 +53,24 @@ int somaBloco(int x, int y, int tamanho) {
     return integralImage[y2][x2] - integralImage[y1][x2] - integralImage[y2][x1] + integralImage[y1][x1];
 }
 
-// Distância Qui-Quadrado com Pesos (Weighted Chi-Square)
-double calcularDistanciaChi2Ponderada(float *vetorNovaFoto, const double *vetorAmostra) {
-    double dist = 0.0;
-    for (int i = 0; i < TAMANHO_VETOR; i++) {
-        double a = vetorNovaFoto[i];
-        double b = vetorAmostra[i];
-        
-        if (a + b > 1e-9) {
-            int celulaAtual = i / BINS; 
-            float peso = PESOS_REGIAO[celulaAtual];
-            dist += peso * (((a - b) * (a - b)) / (a + b));
+float calcularDistanciaChi2Ponderada(const float *vetorNovaFoto, const float *vetorAmostra) {
+    float dist = 0.0f;
+    int i = 0; // Índice contínuo para varrer os 1475 elementos
+
+    // Loop externo: 25 regiões (células)
+    for (int celula = 0; celula < 25; celula++) {
+        float peso = PESOS_REGIAO[celula];
+
+        // Loop interno: 59 bins por região
+        for (int bin = 0; bin < 59; bin++) {
+            float a = vetorNovaFoto[i];
+            float b = vetorAmostra[i];
+
+            if (a + b > 1e-9f) {
+                float dif = a - b;
+                dist += peso * ((dif * dif) / (a + b));
+            }
+            i++; // Avança o índice linear
         }
     }
     return dist;
@@ -97,11 +104,9 @@ void processImageTask(void *pvParameters) {
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
-        // 0. Zera bordas da imagem integral antes de acumular
         for (int x = 0; x <= WIDTH; x++) integralImage[0][x] = 0;
         for (int y = 0; y <= HEIGHT; y++) integralImage[y][0] = 0;
 
-        // 1. Criar Imagem Integral
         for (int y = 1; y <= HEIGHT; y++) {
             for (int x = 1; x <= WIDTH; x++) {
                 integralImage[y][x] = inputImage[y - 1][x - 1]
@@ -111,7 +116,6 @@ void processImageTask(void *pvParameters) {
             }
         }
 
-        // 2. Extração MB-LBP
         memset(resultadoLBP, 0, sizeof(resultadoLBP)); 
         for (int y = 0; y <= HEIGHT - tamanhoRegiao; y++) {
             for (int x = 0; x <= WIDTH - tamanhoRegiao; x++) {
@@ -128,7 +132,6 @@ void processImageTask(void *pvParameters) {
             }
         }
 
-        // 3. Calcular Histograma e Normalizar (L1)
         memset(vetorLBPH, 0, sizeof(vetorLBPH));
         int wBloco = WIDTH / GRID_X;
         int hBloco = HEIGHT / GRID_Y;
@@ -145,20 +148,20 @@ void processImageTask(void *pvParameters) {
                     }
                 }
                 
-                float soma = 0;
+                float soma = 0.0f;
                 for (int i = 0; i < BINS; i++) soma += vetorLBPH[offset + i];
                 for (int i = 0; i < BINS; i++) {
-                    vetorLBPH_norm[offset + i] = (soma > 0) ? (float)vetorLBPH[offset + i] / soma : 0.0;
+                    vetorLBPH_norm[offset + i] = (soma > 0) ? (float)vetorLBPH[offset + i] / soma : 0.0f;
                 }
             }
         }
 
-        // 4. Classificação com Amostra Mais Próxima e Qui-Quadrado Ponderado
-        double menorDistancia = 9999999.0;
+        // OTIMIZAÇÃO: Distâncias em float
+        float menorDistancia = 9999999.0f;
         int idIdentificado = 0; 
         
         for (int i = 0; i < NUM_AMOSTRAS; i++) {
-            double distAtual = calcularDistanciaChi2Ponderada(vetorLBPH_norm, banco_rostos[i]);
+            float distAtual = calcularDistanciaChi2Ponderada(vetorLBPH_norm, banco_rostos[i]);
             
             if (distAtual < menorDistancia) {
                 menorDistancia = distAtual;
@@ -168,12 +171,9 @@ void processImageTask(void *pvParameters) {
             if (i > 0 && i % 50 == 0) vTaskDelay(pdMS_TO_TICKS(1));
         }
 
-        // Limiar base (EER) avaliado estatisticamente = 9.1 
-        // Margem operacional de ruído (iluminação/ausência de alinhamento ocular) = +3.5
-        double threshold = 12.6;
+        float threshold = 12.6f;
         bool ehOAluno = (menorDistancia <= threshold);
 
-        // 5. ESP-NOW e Feedback
         dadosEnvio.reconhecido = ehOAluno;
         esp_now_send(macESP2, (uint8_t *) &dadosEnvio, sizeof(dadosEnvio));
 
@@ -190,7 +190,7 @@ void processImageTask(void *pvParameters) {
 
 // =========================================================================
 void setup() {
-    Serial.begin(115200);
+    Serial.begin(460800); // OTIMIZAÇÃO: Baud Rate em 460800
     Serial.setTimeout(500); 
 
     WiFi.mode(WIFI_STA);
@@ -201,8 +201,11 @@ void setup() {
     peerInfo.encrypt = false;
     esp_now_add_peer(&peerInfo);
 
-    xTaskCreatePinnedToCore(receiveSerialTask, "RxTask", 4096, NULL, 1, NULL, 0);
+    // 1º Cria a tarefa de PDI (ela gera o TaskProcess_Handle)
     xTaskCreatePinnedToCore(processImageTask, "ProcTask", 8192, NULL, 2, &TaskProcess_Handle, 1);
+    
+    // 2º Cria a tarefa Serial (agora ela pode usar o Handle com segurança)
+    xTaskCreatePinnedToCore(receiveSerialTask, "RxTask", 4096, NULL, 1, NULL, 0);
 }
 
 void loop() { vTaskDelete(NULL); }
