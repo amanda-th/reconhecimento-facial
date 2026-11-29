@@ -10,7 +10,10 @@ import tkinter as tk
 from tkinter import simpledialog
 
 # =========================================================================
-# CONFIGURAÇÕES GERAIS E TABELA UNIFORME
+# 1. CONFIGURAÇÕES GERAIS E TABELA UNIFORME
+# Defesa Acadêmica: Reduzimos a extração de 256 padrões binários para apenas 59.
+# Isso economiza memória na ESP32 e remove "ruídos" da imagem, focando apenas
+# em texturas reais (bordas, quinas e áreas planas).
 # =========================================================================
 WIDTH = 64
 HEIGHT = 64
@@ -18,11 +21,12 @@ BLOCO = 3
 GRID_X = 5
 GRID_Y = 5
 TAM_REGIAO = 3 * BLOCO
-BINS = 59 
-TAMANHO_VETOR = GRID_X * GRID_Y * BINS 
+BINS = 59 # 58 padrões uniformes + 1 bin que agrupa todo o ruído não-uniforme
+TAMANHO_VETOR = GRID_X * GRID_Y * BINS # Reduziu de 6400 para 1475 floats
 
 pasta_processadas = 'imagens_processadas'
-caminho_esp32 = os.path.join('esp-main', 'banco_rostos.h') 
+# O '..' faz o script voltar uma pasta (sair de python_scripts), entrar em arduino_code e depois em esp_main
+caminho_esp32 = os.path.join('..', 'esp-code', 'esp-main', 'banco_rostos.h')
 
 pasta_brutas = 'rostos_brutos'
 
@@ -31,6 +35,7 @@ if not os.path.exists(pasta_processadas):
 os.makedirs(pasta_brutas, exist_ok=True)
 
 def _tabela_uniforme():
+    # Conta transições (0 para 1 e 1 para 0). Se <= 2, é padrão uniforme (textura útil).
     def trans(c):
         b = [(c >> i) & 1 for i in range(8)]
         return sum(b[i] != b[(i + 1) % 8] for i in range(8))
@@ -45,7 +50,7 @@ def _tabela_uniforme():
 TAB59 = _tabela_uniforme()
 
 # =========================================================================
-# FUNÇÕES MATEMÁTICAS (Tan & Triggs + LBP)
+# 2. PRÉ-PROCESSAMENTO: TAN & TRIGGS E MB-LBP VETORIZADO
 # =========================================================================
 def aplicar_tan_triggs(imagem_cortada):
     gamma = 0.2
@@ -72,9 +77,15 @@ def extrair_nome(caminho_arquivo):
 
 # OTIMIZAÇÃO: MB-LBP totalmente vetorizado com NumPy (Extremamente Rápido)
 def extrair_lbph(img_gray):
+    # O que o cv2.integral faz?
+    # RESPOSTA: Ele cria uma matriz onde cada pixel é a soma de todos os pixels 
+    # acima e à esquerda dele. Isso permite calcular a soma de QUALQUER bloco 3x3
+    # fazendo apenas 4 leituras na memória, deixando o algoritmo O(1) em velocidade.
     integral = cv2.integral(img_gray).astype(np.int32)
     
-    # Cria uma matriz com a soma de todos os blocos de uma vez só
+    # OTIMIZAÇÃO COM NUMPY: Em vez de laços 'for' duplos (que são lentos em Python),
+    # usamos fatiamento de matrizes (slices). O NumPy roda isso em linguagem C nativa
+    # por baixo dos panos, o que faz a geração do banco demorar milissegundos.
     S = integral[BLOCO:, BLOCO:] - integral[:-BLOCO, BLOCO:] - integral[BLOCO:, :-BLOCO] + integral[:-BLOCO, :-BLOCO]
     
     out_h = HEIGHT - TAM_REGIAO + 1
@@ -110,6 +121,8 @@ def extrair_lbph(img_gray):
             hist, _ = np.histogram(bloco_recorte, bins=BINS, range=(0, BINS))
             
             soma = hist.sum()
+            # NORMALIZAÇÃO L1: Se não dividirmos pela soma, os blocos maiores 
+            # (nas bordas da imagem de 64x64) pesariam mais que os do centro.
             if soma > 0:
                 vetor_lbph[offset : offset + BINS] = hist.astype(np.float64) / soma
             else:
@@ -118,7 +131,7 @@ def extrair_lbph(img_gray):
     return vetor_lbph
 
 # =========================================================================
-# PARTE 1: CAPTURA E SALVAMENTO
+# 3. INTERFACE DE CAPTURA E PIP (Picture-in-Picture)
 # =========================================================================
 root = tk.Tk()
 root.withdraw() 
@@ -132,7 +145,7 @@ nome_usuario = nome_usuario.strip()
 pasta_script = os.path.dirname(os.path.abspath(__file__))
 caminho_cascade = os.path.join(pasta_script, 'haarcascade_frontalface_default.xml')
 
-cap = cv2.VideoCapture(0, cv2.CAP_DSHOW) # Mantido o DSHOW para subir rápido no Windows
+cap = cv2.VideoCapture(0, cv2.CAP_DSHOW) 
 cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
 
@@ -170,11 +183,12 @@ while True:
         caixa_rel = (x - px0, y - py0, w, h)   
         
         rosto_cortado = gray[y:y+h, x:x+w]
-        resized = cv2.resize(
-            rosto_cortado,
-            (WIDTH, HEIGHT),
-            interpolation=cv2.INTER_AREA
-        )
+        
+        # PERGUNTA DA BANCA: Por que INTER_AREA?
+        # RESPOSTA: Porque redimensionamentos que encolhem a imagem (downsampling)
+        # criam artefatos e distorcem texturas caso usemos o padrão Linear.
+        resized = cv2.resize(rosto_cortado, (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA)
+        
         imagem_processada = aplicar_tan_triggs(resized)
         
         # Desenha a caixa verde na tela principal
@@ -220,7 +234,7 @@ cap.release()
 cv2.destroyAllWindows()
 
 # =========================================================================
-# PARTE 2: GERAÇÃO DO BANCO (Amostras individuais, sem médias)
+# 4. GERAÇÃO DO BANCO EM .H E EXPORTAÇÃO NATIVA (FLOAT)
 # =========================================================================
 print("\n[2/3] CALCULANDO MATRIZES LBP DE TODA A TURMA...")
 
@@ -235,7 +249,7 @@ for arquivo in arquivos:
     img = cv2.imread(arquivo, cv2.IMREAD_GRAYSCALE)
     if img is None: continue
     
-    # CORREÇÃO: Faltava o INTER_AREA aqui para ficar matematicamente igual à câmera
+    # Faltava o INTER_AREA aqui para ficar matematicamente igual à câmera
     img_redimensionada = cv2.resize(img, (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA)
     vetor = extrair_lbph(img_redimensionada)
     
@@ -279,6 +293,10 @@ try:
         f.write("const float banco_rostos[][1475] = {\n")
         for i, amostra in enumerate(todas_amostras):
             f.write("    {\n        ")
+            # O que esse sufixo 'f' significa?
+            # RESPOSTA: Isso avisa ao compilador da ESP32 que esses números são
+            # ponto flutuante de precisão simples (float 32-bits). Assim o Xtensa LX6
+            # joga a matemática direto para a FPU, acelerando brutalmente o algoritmo.
             valores_str = [f"{val:.6f}f" for val in amostra]
             for j in range(0, len(valores_str), 20):
                 linha_valores = ", ".join(valores_str[j:j+20])
