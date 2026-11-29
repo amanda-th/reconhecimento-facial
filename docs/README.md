@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/Hardware-ESP32-E7352C?style=flat-square&logo=espressif&logoColor=white" alt="ESP32" />
 </p>
 
-Projeto desenvolvido para as disciplinas de Processamento de Imagens e Sistemas de Tempo Real.
+Projeto desenvolvido para as disciplinas de Processamento de Imagens e Sistemas de Tempo Real (UERGS).
 
 **Linguagens:** C/C++ (firmware das duas ESP32, via Arduino IDE) e Python (captura, pré-processamento e geração do banco de rostos).
 
@@ -16,17 +16,21 @@ Projeto desenvolvido para as disciplinas de Processamento de Imagens e Sistemas 
 
 ## Sumário
 
-1. [Resumo](#1-resumo)  
-2. [Objetivos](#2-objetivos)  
-3. [Visão geral da arquitetura](#3-visão-geral-da-arquitetura)  
-4. [Fundamentação teórica](#4-fundamentação-teórica)  
-5. [Desenvolvimento: linha do tempo do projeto](#5-desenvolvimento-linha-do-tempo-do-projeto)  
-6. [Hardware e esquema elétrico](#6-hardware-e-esquema-elétrico)  
-7. [Estrutura do repositório](#7-estrutura-do-repositório)  
-8. [Como reproduzir o projeto](#8-como-reproduzir-o-projeto)  
-9. [Auditoria de acessos](#9-auditoria-de-acessos)  
-10. [Limitações conhecidas e trabalhos futuros](#10-limitações-conhecidas-e-trabalhos-futuros)  
-11. [Considerações finais](#11-considerações-finais)
+1. [Resumo](#1-resumo)
+2. [Objetivos](#2-objetivos)
+3. [Visão geral da arquitetura](#3-visão-geral-da-arquitetura)
+4. [Fundamentação teórica](#4-fundamentação-teórica)
+5. [Desenvolvimento: linha do tempo do projeto](#5-desenvolvimento-linha-do-tempo-do-projeto)
+6. [Configuração final do sistema](#6-configuração-final-do-sistema)
+7. [Hardware e esquema elétrico](#7-hardware-e-esquema-elétrico)
+8. [Estrutura do repositório](#8-estrutura-do-repositório)
+9. [Como reproduzir o projeto](#9-como-reproduzir-o-projeto)
+10. [Auditoria de acessos e escolha do limiar](#10-auditoria-de-acessos-e-escolha-do-limiar)
+11. [Material de apoio: slides e animação](#11-material-de-apoio-slides-e-animação)
+12. [Limitações conhecidas e trabalhos futuros](#12-limitações-conhecidas-e-trabalhos-futuros)
+13. [Q&A](#13-qa)
+14. [Considerações finais](#14-considerações-finais)
+15. [Glossário](#15-glossário)
 
 ---
 
@@ -34,16 +38,30 @@ Projeto desenvolvido para as disciplinas de Processamento de Imagens e Sistemas 
 
 Este trabalho implementa um sistema de controle de acesso por reconhecimento facial em que a decisão de liberar ou não a porta é tomada dentro de um microcontrolador, e não em um computador ou serviço na nuvem. O PC fica responsável apenas por capturar a imagem, localizar o rosto e normalizar a iluminação. A partir daí, uma ESP32 extrai as características da imagem (MB-LBP), compara com um banco de rostos guardado na memória Flash e envia o resultado, por ESP-NOW, para uma segunda ESP32 que controla um servomotor e dois LEDs em uma maquete de porta.
 
-O projeto uniu duas disciplinas: Processamento de Imagens (filtros, extração de características, classificação) e Sistemas de Tempo Real (tarefas em paralelo no FreeRTOS, comunicação sem fio, máquina de estados e tratamento de concorrência no atuador). O hardware é simples, e a maior parte do esforço foi dedicada ao processamento de imagens e otimização matemática, áreas em que abordagens iniciais falharam e precisaram ser refinadas ao longo do desenvolvimento. Como boa parte do que está documentado aqui veio de coisas que deram errado e precisaram de solução, o histórico de desenvolvimento ocupa um espaço grande neste documento.
+O projeto uniu duas disciplinas: Processamento de Imagens (filtros, extração de características, classificação) e Sistemas de Tempo Real (tarefas em paralelo no FreeRTOS, comunicação sem fio, máquina de estados e tratamento de concorrência no atuador). O hardware é simples, e a maior parte do esforço foi dedicada ao processamento de imagens e à otimização matemática, áreas em que as abordagens iniciais falharam e precisaram ser refinadas ao longo do desenvolvimento.
+
+Como boa parte do que está documentado aqui nasceu de coisas que deram errado e precisaram de solução, **o histórico de desenvolvimento (seção 5) é o coração deste documento**: cada fase conta qual era o problema, como ele foi diagnosticado, o que foi feito e o que se aprendeu.
+
+**O sistema hoje, em números:**
+
+| Item | Valor |
+| :---- | :---- |
+| Imagem enviada à ESP32 | 64x64 pixels (4096 bytes) |
+| Vetor de características por foto | 1475 números (25 regiões x 59 padrões) |
+| Distância de comparação | Qui-Quadrado ponderado, vizinho mais próximo |
+| Limiar de decisão | 12,6 |
+| Velocidade da Serial | 460800 baud |
+| Confirmações seguidas para abrir a porta | 3 |
 
 ## 2. Objetivos
 
-- Reconhecer rostos de forma que o resultado seja repetível e razoavelmente estável diante de mudanças de iluminação, sem depender de bibliotecas de IA prontas.  
-- Executar a parte pesada do reconhecimento (extração de características e classificação) na ESP32.  
-- Transmitir o resultado entre as placas sem depender de roteador Wi-Fi.  
-- Acionar uma tranca física de forma previsível, sem tremores no servo e sem reinicializações por queda de tensão.  
+- Reconhecer rostos de forma repetível e razoavelmente estável diante de mudanças de iluminação, sem depender de bibliotecas de IA prontas.
+- Executar a parte pesada do reconhecimento (extração de características e classificação) na ESP32.
+- Transmitir o resultado entre as placas sem depender de roteador Wi-Fi.
+- Acionar uma tranca física de forma previsível, sem tremores no servo e sem reinicializações por queda de tensão.
 - Otimizar o uso de CPU do computador e da FPU do microcontrolador para máxima fluidez.
 - Manter um registro das tentativas de acesso.
+- Escolher o limiar de decisão com base em medições (FAR, FRR e EER), e não por tentativa e erro.
 
 ## 3. Visão geral da arquitetura
 
@@ -53,82 +71,220 @@ O sistema tem três blocos:
  Câmera + PC (Python)            ESP32 Principal                  ESP32 Atuadora
  ---------------------           ------------------------         -------------------------
  Captura de vídeo                Recebe 64x64 via Serial          Recebe o pacote ESP-NOW
- Haar Cascade (em miniatura)-->  Imagem integral             -->  Debounce (3 confirmações da mesma pessoa)
- Recorte + resize 64x64          MB-LBP + histograma 5x5          Servo (GPIO 18)
- Tan & Triggs global             Qui-Quadrado Ponderado           LEDs verde/vermelho
- HUD, PiP e log em CSV           Amostra Mais Próxima (KNN)       Cooldown e tempo de porta aberta
-(USB / Serial 460800 baud)       (Tudo operando em FLOAT)         (ESP-NOW, MAC a MAC)
+ Haar Cascade (em miniatura)-->  Imagem integral             -->  Debounce (3 confirmações seguidas)
+ Recorte + resize 64x64          MB-LBP + histograma 5x5          Máquina de estados da porta
+ Tan & Triggs                    Padrões uniformes (59)           Servo (GPIO 18)
+ HUD, PiP e log em CSV           Qui-Quadrado Ponderado           LEDs verde/vermelho
+ (USB / Serial 460800 baud)      Amostra Mais Próxima (KNN)       Cooldown e tempo de porta aberta
+                                 (Tudo operando em FLOAT)         (ESP-NOW, MAC a MAC)
 ```
 
-1. **PC (Python).** Atua como o "olho" do sistema. Captura o vídeo, localiza o rosto com Haar Cascade (em uma imagem reduzida para poupar CPU), recorta na resolução original, redimensiona para 64x64, aplica o filtro de Tan & Triggs e envia os 4096 bytes da imagem pela porta Serial em alta velocidade (460800 baud). Também desenha a interface (HUD sincronizada) e grava o log de acessos.  
-2. **ESP32 Principal (C++).** Recebe a imagem, calcula o MB-LBP e o histograma normalizado de padrões uniformes, compara com cada foto do banco guardado em `banco_rostos.h` usando a distância Qui-Quadrado Ponderada e envia o veredito (um `bool`) por ESP-NOW. Toda a matemática opera em precisão simples (`float`) para usar a FPU de hardware.
-3. **ESP32 Atuadora (C++).** Fica na maquete da porta. Recebe os pacotes, decide quando abrir e fechar a tranca e controla os LEDs através de uma Máquina de Estados não-bloqueante sincronizada visualmente com o Python.
+1. **PC (Python).** Atua como o "olho" do sistema. Captura o vídeo, localiza o rosto com Haar Cascade (em uma imagem reduzida pela metade, para poupar CPU), recorta na resolução original, redimensiona para 64x64, aplica o filtro de Tan & Triggs e envia os 4096 bytes da imagem pela Serial (460800 baud). Também desenha a interface (HUD, com uma miniatura "Visão ESP32") e grava o log de acessos. **O PC não decide nada**: ele só mostra o que a ESP32 respondeu.
+2. **ESP32 Principal (C++).** Recebe a imagem, calcula o MB-LBP e o histograma normalizado de padrões uniformes, compara com **cada foto** do banco guardado em `banco_rostos.h` usando a distância Qui-Quadrado Ponderada e envia o veredito (um `bool`) por ESP-NOW. Toda a matemática opera em `float` para usar a FPU de hardware.
+3. **ESP32 Atuadora (C++).** Fica na maquete da porta. Recebe os pacotes, decide quando abrir e fechar a tranca e controla os LEDs por uma Máquina de Estados não-bloqueante.
+
+### 3.1 O caminho de uma tentativa de acesso, passo a passo
+
+Para quem está vendo o sistema pela primeira vez, este é o "filme" completo de uma pessoa chegando à porta:
+
+| # | Onde | O que acontece |
+| :-: | :---- | :---- |
+| 1 | PC | A webcam captura um quadro 640x480 e converte para cinza. |
+| 2 | PC | O Haar Cascade acha o maior rosto (numa versão 320x240 do quadro, para ser mais rápido). |
+| 3 | PC | O rosto é recortado do quadro original, encolhido para 64x64 e passa pelo filtro Tan & Triggs. |
+| 4 | PC → ESP | O PC envia o caractere `S` e os 4096 bytes pela Serial. |
+| 5 | ESP principal (Core 0) | A tarefa de I/O junta os bytes e "toca a campainha" para o Core 1. |
+| 6 | ESP principal (Core 1) | Imagem integral → MB-LBP → histogramas 5x5 → normalização L1. |
+| 7 | ESP principal (Core 1) | Compara o vetor com cada uma das 77 amostras (Qui-Quadrado ponderado) e guarda a menor distância. |
+| 8 | ESP principal | Se a menor distância for ≤ 12,6, o veredito é "reconhecido". Envia o `bool` por ESP-NOW e responde ao PC por texto. |
+| 9 | ESP atuadora | A cada "reconhecido" soma 1 no contador; ao chegar em 3 seguidos, abre a porta. Um "negado" zera o contador. |
+| 10 | ESP atuadora | A máquina de estados abre, mantém aberta por 5 s, fecha e entra em cooldown de 3 s. |
+| 11 | PC | A tela mostra o nome, a distância e a fase da porta; o resultado é gravado no CSV. |
 
 ## 4. Fundamentação teórica
 
-### 4.1 Processamento de Imagens e Extração
+### 4.1 Processamento de Imagens e extração de características
 
-**Normalização de iluminação (Tan & Triggs).** A iluminação é o principal inimigo do reconhecimento facial. O pré-processamento de Tan & Triggs tem três etapas: correção gama (γ = 0,2), diferença de gaussianas (DoG, com σ = 1,0 e σ = 2,0) e equalização de contraste local com CLAHE (`clipLimit = 2.0`, grade 8x8).
+**Imagem é uma tabela de números.** Cada pixel em tons de cinza guarda um valor de 0 a 255 (o brilho). O computador nunca "vê" um rosto: ele compara tabelas. Por isso usamos cinza (1 número por pixel, em vez de 3 da imagem colorida) e encolhemos o rosto para 64x64 (4096 pixels, cerca de 75 vezes menos que a imagem da câmera): menos números significam menos contas, o que importa num chip pequeno.
 
-**MB-LBP Padrões Uniformes.** O LBP clássico gera 256 padrões (muitos deles, apenas ruído). Adotamos o conceito de Padrões Uniformes (no máximo duas transições de 0 para 1), reduzindo a extração de 256 para apenas **59 padrões essenciais** (bordas e quinas úteis). O vetor final caiu de 6400 posições para apenas 1475.
+**Normalização de iluminação (Tan & Triggs).** A iluminação é o principal inimigo do reconhecimento facial: se a luz muda, todos os números mudam. O pré-processamento de Tan & Triggs tem três etapas:
 
-**Imagem integral.** Para calcular as somas de bloco do MB-LBP sem percorrer todos os pixels repetidamente, constrói-se uma imagem integral. A soma de qualquer retângulo sai com apenas quatro acessos à memória.
+1. **Correção gama (γ = 0,2):** comprime a diferença entre luz e sombra.
+2. **Diferença de gaussianas (DoG, σ = 1,0 menos σ = 2,0):** subtrai a "luz geral da sala" (baixas frequências) e preserva contornos e textura da pele (altas frequências).
+3. **CLAHE (`clipLimit = 2.0`, grade 8x8):** equaliza o contraste em blocos pequenos, destacando microtexturas sem amplificar ruído.
 
-**Histogramas por região e Normalização L1.** A imagem de códigos LBP é dividida em uma grade 5x5. Cada histograma sofre **Normalização L1** (seus valores são divididos pela soma da região), estabilizando as medições matemáticas.
+**MB-LBP (Multi-Block Local Binary Patterns).** Em vez de comparar pixels soltos, comparamos **blocos de 3x3 pixels**. Para cada posição, o bloco central é comparado com seus 8 blocos vizinhos (região de 9x9 pixels): vizinho maior ou igual ao centro vale 1, menor vale 0. Os 8 bits formam um código de 0 a 255 que descreve a "textura" local (borda, quina, área plana). Essa descrição é muito mais estável à luz do que o valor bruto do pixel.
 
-### 4.2 Arquitetura de Hardware e Otimização
+**Padrões Uniformes.** O LBP clássico gera 256 códigos possíveis, e muitos são só ruído. Um padrão é *uniforme* se, percorrendo os 8 bits em círculo, ele tem no máximo duas transições entre 0 e 1. Existem 58 desses (os que representam bordas, quinas e áreas planas); todos os demais caem em um 59º "balde de ruído". Resultado: 256 → **59 padrões**.
 
-**FPU (Hardware de Ponto Flutuante).** O processador Xtensa LX6 da ESP32 possui hardware dedicado para precisão simples (`float` de 32 bits), mas emula precisão dupla (`double` de 64 bits) via software, o que é extremamente lento. Todo o banco de dados e algoritmos de cálculo foram reescritos de `double` para `float`, gerando um salto expressivo no tempo de classificação.
+**Imagem integral.** Para somar um bloco 3x3 sem percorrer 9 pixels toda vez, constrói-se uma imagem onde cada ponto guarda a soma de tudo que está acima e à esquerda dele. A soma de **qualquer** retângulo sai com apenas quatro leituras de memória, em tempo constante.
 
-**Paralelismo com FreeRTOS.** A ESP32 Principal usa os dois núcleos. No Core 0 roda a leitura Serial (`receiveSerialTask`). No Core 1 roda a tarefa de processamento (`processImageTask`), bloqueada até ser notificada (`ulTaskNotifyTake`) da chegada de um frame. 
+**Histogramas por região e normalização L1.** A imagem de códigos é dividida numa grade 5x5 (25 regiões) e cada região gera um histograma de 59 posições. Cada histograma é dividido pela sua soma (**normalização L1**), para que regiões de bordas maiores (16 pixels em vez de 12) não pesem mais que as demais. Vetor final: 25 x 59 = **1475 números**.
 
-**Máquina de estados não-bloqueante na atuadora.** O acionamento mecânico foi arquitetado como uma FSM (*Finite State Machine*). O `loop()` monitora flags assincronamente usando `millis()`, garantindo que o servo não exija `delay()`, o que faria o rádio Wi-Fi perder pacotes cruciais.
+**Distância Qui-Quadrado (Chi-Square).** Compara dois histogramas com a fórmula `(a - b)² / (a + b)`. Diferente da Euclidiana, ela **relativiza** o erro: uma diferença pequena num padrão raro (como o canto de um olho) pesa tanto quanto uma diferença grande num padrão comum. Padrões raros carregam muita identidade.
+
+**Pesos regionais (Weighted LBP).** Nem todas as regiões do rosto são igualmente confiáveis. Olhos e nariz são "biometria rígida"; o queixo sofre com barba e sombra. A distância é multiplicada por um peso por região:
+
+```
+0.5  1.0  1.0  1.0  0.5     <- testa e fundo
+0.5  2.0  2.0  2.0  0.5     <- olhos e sobrancelhas
+0.5  2.0  2.0  2.0  0.5     <- nariz
+0.5  1.5  1.5  1.5  0.5     <- boca (varia com expressão)
+0.2  0.5  0.5  0.5  0.2     <- queixo e pescoço (muito ruído)
+```
+
+**Amostra Mais Próxima (Nearest Neighbor, 1-NN).** O visitante é comparado com **cada foto individual** do banco, e vale a menor distância encontrada. A foto vencedora diz quem a pessoa seria; se mesmo a melhor distância passar do limiar, o acesso é negado.
+
+### 4.2 Arquitetura de hardware e otimização
+
+**FPU (hardware de ponto flutuante).** O processador Xtensa LX6 da ESP32 tem hardware dedicado para `float` (32 bits), mas **emula `double` (64 bits) por software**, o que é muito mais lento. Todo o banco de dados e todas as contas do firmware usam `float` (por isso os números do `.h` terminam em `f`, como `0.031250f`).
+
+**Paralelismo com FreeRTOS.** A ESP32 principal usa os dois núcleos:
+- **Core 0:** `receiveSerialTask` só lê a porta Serial (I/O). Não faz conta nenhuma.
+- **Core 1:** `processImageTask` fica *dormindo* (sem gastar CPU) até ser acordada por `ulTaskNotifyTake` e então dedica todo o clock à visão computacional.
+- O `loop()` do Arduino é apagado (`vTaskDelete`): o FreeRTOS governa tudo.
+
+**Máquina de estados não-bloqueante (FSM) na atuadora.** O acionamento mecânico usa quatro estados (`TRANCADA`, `MOVENDO_PARA_ABRIR`, `ABERTA`, `MOVENDO_PARA_FECHAR`). O `loop()` consulta o `millis()` e flags, **sem nunca usar `delay()` longo**: um `delay` deixaria a placa surda ao rádio e ela perderia pacotes.
+
+**Comunicação ESP-NOW.** Protocolo de rádio da Espressif que liga as placas pelo endereço MAC, sem roteador nem internet. O pacote é minúsculo: um único `bool`.
 
 ## 5. Desenvolvimento: linha do tempo do projeto
 
-O sistema não saiu pronto. O projeto evoluiu em sete fases, cada uma motivada por um gargalo matemático, físico ou de software da etapa anterior.
+O sistema não saiu pronto. Ele evoluiu em **sete fases**, cada uma motivada por um gargalo matemático, físico ou de software da etapa anterior. Em cada fase, abaixo, aparecem: a ideia, o que deu errado, o diagnóstico e a solução.
 
-### Fase 1: Detecção de bordas com Sobel
-A primeira ideia foi capturar o rosto no PC, aplicar a convolução de Sobel, e enviar a matriz 64x64 para a ESP32 comparar pixel a pixel. 
-**Resultado:** O mapa de bordas mudava com qualquer alteração de luz ou rotação, gerando falsos positivos e negativos incontroláveis.
+### Visão geral em uma tabela
 
-### Fase 2: Tan & Triggs e MB-LBP com Centroides
-Mudamos de comparação de pixels para características de textura (MB-LBP). A ESP32 passou a classificar por Distância Euclidiana baseada em **Centroides** (a média de todas as fotos cadastradas de uma pessoa). 
-**Resultado:** Melhorou, mas as distâncias saltavam entre 80 e 130 e geravam confusões.
+| Fase | Tema | Problema que forçou a mudança | Solução |
+| :-: | :---- | :---- | :---- |
+| 1 | Bordas (Sobel) | Muito sensível a luz e ângulo | Abandonar a comparação direta de pixels |
+| 2 | Tan & Triggs + MB-LBP + Centroides | "Efeito Sopa": falsos positivos, distâncias 80 a 130 | (resolvido na fase 6) |
+| 3 | Cadastro unificado | Scripts soltos e confusos | `cadastrar_pessoa.py` com interface e exportação do `.h` |
+| 4 | Mundo físico | Tremor do servo (EMI) e reinicializações (brownout) | Aterramento lógico e capacitores |
+| 5 | Tempo real | Tela e porta fora de sincronia; `delay()` deixa a placa surda | FreeRTOS, FSM não-bloqueante e debounce |
+| 6 | Precisão | Efeito Sopa | 1-NN, 59 padrões uniformes, Qui-Quadrado e pesos regionais |
+| 7 | Desempenho | FPS baixo e lag | Baud 460800, `float`, Haar em miniatura e NumPy |
 
-### Fase 3: Unificação do fluxo de cadastro
-Para evitar o uso de scripts espalhados, criei o `cadastrar_pessoa.py`, com interface visual e exportação direta do `.h` formatado para o projeto da ESP32.
+### Fase 1: Detecção de bordas com Sobel (a abordagem ingênua)
 
-### Fase 4: Desafios de integração hardware-software (Jitter e Brownout)
-Ao integrar a tranca, surgiram problemas físicos graves:
-1. **Jitter mecânico por EMI:** O pino de sinal do servo captava ruído das rajadas de RF do ESP-NOW. **Solução:** Aterramento Lógico. Após desligar o PWM (`detach()`), o pino é forçado em estado `LOW`.  
-2. **Brownout:** O arranque do servo derrubava a tensão, reiniciando a placa. **Solução:** Alimentação do servo direto pelo VIN (5V) e adição de **3 capacitores eletrolíticos de 100 µF** em paralelo para suprir o tranco mecânico.
+- **A ideia:** capturar o rosto no PC, aplicar a convolução de Sobel para extrair as bordas, reduzir para 64x64 e enviar a matriz para a ESP32 comparar pixel a pixel.
+- **O problema:** fracasso total. As bordas do Sobel dependem muito da iluminação direcional e do ângulo. Uma leve rotação do rosto ou uma mudança de luz alterava a matriz inteira, gerando falsos positivos e falsos negativos incontroláveis.
+- **A lição:** era preciso abandonar a comparação direta de pixels e focar em **textura**. Esses scripts ficaram guardados em `arquivos-antigos/`.
 
-### Fase 5: Sincronia entre tela e porta (Condições de corrida)
-O PC mostrava "Autorizado" enquanto o servo ainda estava se movendo, ou a câmera continuava enviando comandos de liberação durante o fechamento mecânico.
-**Solução:** Implementação de tempos espelhados de Máquina de Estados no PC e na ESP32 (`TEMPO_MOVIMENTO_SERVO`, `TEMPO_PERMANENCIA` e `TEMPO_COOLDOWN`). O PC passou a exibir as tags de acordo com a fase mecânica (ex: `TRANCANDO (ESP SURDA)`).
+### Fase 2: Tan & Triggs, MB-LBP e os "Centroides"
 
-### Fase 6: Precisão Cirúrgica — O fim do "Efeito Sopa"
-Descobrimos, durante testes reais, que alguns usuários (como Gustavo e Kauan) nunca eram reconhecidos como si mesmos, mas o sistema os deixava entrar acusando falsamente que eram outras alunas. O script `avaliar_limiar.py` diagnosticou o **"Efeito Sopa"**: a média (centroide) das 37 fotos de um usuário formava um borrão matemático genérico que servia de "ímã" para invasores.
-**Solução:** 
-- Fim dos Centroides: Adotamos a **Amostra Mais Próxima (Nearest Neighbor)**. A ESP32 avalia as fotos individualmente.
-- Compressão para 59 **Padrões Uniformes**, viabilizando guardar os vetores individuais sem estourar a memória.
-- Troca da Distância Euclidiana para **Qui-Quadrado Ponderado**. A ESP32 dobra o peso dos olhos (x2.0) e minimiza o queixo/barba (x0.2). O limiar ideal caiu para `9.1`.
+- **A ideia:** usar Tan & Triggs para remover a luz ambiente e o MB-LBP para extrair a textura. A classificação era por **Distância Euclidiana** contra um **Centroide**: a média matemática de todas as fotos de uma pessoa.
+- **O problema (o "Efeito Sopa"):** muitos falsos positivos. Colegas homens (como Gustavo e Kauan) eram barrados ou, pior, identificados como alunas (como a Rafaela). A distância de reconhecimento era alta e instável (entre 80 e 130).
+- **O diagnóstico:** o erro não era da câmera, era da matemática. Ao tirar a média de 37 fotos do Gustavo (com vários ângulos e luzes), o centroide virava um borrão genérico, uma "sopa". Qualquer visitante ficava matematicamente próximo dessa sopa. (A explicação completa está na [Fase 6](#fase-6-precisão-cirúrgica-o-fim-do-efeito-sopa).)
 
-### Fase 7: Otimização Extrema (Versão Final)
-O reconhecimento estava preciso, mas o FPS da câmera sofria e a resposta física da maquete parecia ter *lag*. Identificamos e corrigimos quatro gargalos:
-1. **Gargalo da Porta Serial:** Enviar 4096 bytes a 115200 baud demorava ~350ms. Subimos o baud rate para **460800**, acelerando a via expressa de dados em 4x.
-2. **Gargalo de CPU (Python):** O Haar Cascade exigia muito do PC. Passamos a buscar rostos numa imagem reduzida pela metade (`fator_escala = 0.5`) e reutilizar o objeto global do filtro CLAHE.
-3. **Gargalo de FPU (ESP32):** A função matemática usava `double`. Convertemos o banco de rostos e todas as variáveis para `float`, ativando o coprocessador de hardware nativo da placa e eliminando divisões repetitivas em laço.
-4. **Vetorização com NumPy:** O script de cadastro levava muito tempo para calcular o MB-LBP. Substituímos os laços `for` por fatiamento de matrizes (NumPy), acelerando o cadastro para milissegundos.
+### Fase 3: Unificação do cadastro e interface
 
-## 6. Hardware e esquema elétrico
+- **O problema:** os scripts de captura e de geração do banco eram separados e confusos.
+- **A solução:** o script unificado `cadastrar_pessoa.py`, que:
+  - pede o nome da pessoa e abre a câmera, com uma janela *Picture-in-Picture* que mostra em tempo real como o filtro "enxerga" o rosto;
+  - salva, a cada tecla `c`, a imagem processada (PNG, sem perdas) e um recorte bruto com margem de 25% (em `rostos_brutos/`);
+  - ao terminar, calcula os vetores e **exporta o `banco_rostos.h` direto na pasta da ESP32**.
+- Para fotos que já existiam, o `processar_banco_antigo.py` faz o mesmo processamento em lote (aqui sem pressa de FPS, o Haar usa `scaleFactor = 1.05`, mais minucioso que os 1.15 da câmera ao vivo). Os PNG evitam as perdas do JPEG, que o LBP, muito sensível aos vizinhos de cada pixel, sentiria.
 
-### 6.1 ESP32 Principal (processamento)
+### Fase 4: O mundo físico (jitter, brownout e EMI)
+
+Ao ligar a ESP32 secundária (atuadora) à tranca, surgiram problemas elétricos severos:
+
+1. **Jitter mecânico (interferência de RF).** Depois do `detach()` (que desliga o PWM para poupar energia), o pino do servo ficava flutuante e funcionava como uma antena. As rajadas de rádio do ESP-NOW induziam ruído e o motor tremia sozinho.
+   - *Solução:* **aterramento lógico.** Após o `detach()`, o código força o pino como `OUTPUT` em `LOW` (0 V), matando a antena.
+2. **Brownout (queda de tensão).** O tranco inicial do servo (*inrush current*) puxava tanta corrente que a tensão da placa caía e a ESP32 reiniciava.
+   - *Solução:* alimentar o servo pelo pino **VIN (5 V)** e adicionar um banco de filtro em paralelo (3 capacitores eletrolíticos de 100 µF, 300 µF no total), que fornece o pico de corrente.
+
+### Fase 5: Concorrência e tempo real (RTOS, FSM e debounce)
+
+- **O problema:** a interface do PC mostrava "Autorizado" enquanto a porta ainda estava se movendo. Pior: se o firmware usasse `delay()` para manter a porta aberta, a placa ficava **surda ao rádio** e perdia pacotes.
+- **A solução no atuador:** uma **Máquina de Estados não-bloqueante** com `millis()`, com os tempos `TEMPO_MOVIMENTO_SERVO` = 0,8 s, `TEMPO_PERMANENCIA` = 5 s e `TEMPO_COOLDOWN` = 3 s. O único `delay` longo fica no boot, para garantir o zero mecânico do servo.
+- **A solução de segurança (debounce):** o atuador **não abre na primeira mensagem**. Ele exige 3 pacotes "reconhecido" seguidos; um único "negado" zera a contagem. O *cooldown* de 3 s após o fechamento evita condições de corrida mecânicas (chegar ordem de abertura enquanto a porta ainda está fechando).
+- **A solução no firmware principal:** **FreeRTOS**. O Core 0 ficou dedicado à leitura Serial (I/O) e o Core 1 dorme até a imagem chegar, acordando só para a conta (visão computacional).
+- **A solução no PC:** o `cam.py` espelha os mesmos tempos da máquina de estados e mostra a fase real da porta no HUD: `ANALISANDO (ABRINDO)...` → `AUTORIZADO` → `TRANCANDO (ESP COOLDOWN)`. A comunicação com a ESP roda numa *thread* separada, para o vídeo não congelar esperando a Serial.
+
+> **Duas camadas de debounce.** O `cam.py` também conta 3 confirmações, mas **da mesma pessoa** (se o nome oscilar, zera). Isso afeta o HUD e o log. Quem de fato abre a porta é a contagem da ESP atuadora, que recebe um `bool` direto da ESP principal, sem passar pelo PC.
+
+### Fase 6: Precisão cirúrgica (o fim do "Efeito Sopa")
+
+A reescrita da arquitetura de classificação foi guiada pelo script de auditoria `avaliar_limiar.py`.
+
+**O que causava o Efeito Sopa.** O centroide de 37 fotos com luzes, sombras e rotações diferentes não cria um "Super Gustavo": cria um borrão que perdeu a nitidez de qualquer foto real. Esse borrão fica no meio do espaço matemático e vira um **ímã de erros**. Na prática, quando o Gustavo real parava na porta, seu rosto nítido ficava mais distante da própria "sopa" do que da sopa de outra pessoa (a da Rafaela atraía 31,6% dos erros do sistema). As curvas de usuários legítimos e impostores se cruzavam: o sistema não reconhecia feições, só jogava o rosto na sopa mais próxima.
+
+**As quatro correções:**
+
+1. **Amostra Mais Próxima (Nearest Neighbor).** Fim dos centroides. O banco passou a guardar **cada foto separadamente**, e o visitante é testado contra todas. Se o Gustavo para na porta com sombra no lado esquerdo, a ESP encontra a foto que também tinha sombra no lado esquerdo e crava a identidade. Em vez de uma chance genérica, ele passa a ter várias chances reais de acerto.
+2. **Padrões Uniformes (256 → 59).** Guardar dezenas de fotos individuais estouraria a memória, então o vetor encolheu de 6400 para **1475** números. Para as 77 fotos atuais: cerca de 444 KB em vez de cerca de 1,9 MB.
+3. **Distância Qui-Quadrado.** Substituiu a Euclidiana (onde um único padrão muito frequente "engolia" os detalhes raros, como cantos dos olhos). As distâncias caíram para a faixa de 5 a 15.
+4. **Pesos regionais.** O script mostrou que queixo e barba geravam ruído. Foi criada a matriz `PESOS_REGIAO` no C++: olhos e nariz valem **x2,0**, o queixo vale **x0,2**.
+
+**Como cada correção ajudou** (taxa de erro igual, EER, no teste *leave-one-out* do `avaliar_limiar.py`; menor é melhor):
+
+| Variante | Características | EER |
+| :---- | :---- | :-: |
+| A, centroide | 256 padrões, Euclidiana, média das fotos | 11,7% |
+| A, amostra | 256 padrões, Euclidiana, foto mais próxima | 9,1% |
+| B, amostra | 256 padrões, L1 por região, Qui-Quadrado | 9,1% |
+| **F, amostra (final)** | **59 padrões, L1, Qui-Quadrado + pesos regionais** | **7,8%** |
+
+![Curvas de avaliação do limiar](../data/curvas_limiar.png)
+
+> O teste *leave-one-out* tira uma foto do banco, usa-a como visitante e compara com as outras. É um cenário **otimista** (as fotos são da mesma sessão); testar com fotos de outro dia (`--teste`) é o desafio real.
+
+Paramos de comparar o visitante com a média das fotos, porque a média de vários ângulos não existe no mundo real. Passamos a procurar a foto isolada mais parecida com ele naquele exato segundo.
+
+### Fase 7: Otimização
+
+O reconhecimento estava preciso, mas o FPS era baixo e havia *lag*. Quatro gargalos foram atacados:
+
+1. **Serial.** Enviar 4096 bytes a 115200 baud levava ~350 ms (a 8N1, cada byte ocupa 10 bits: 40960 bits ÷ 115200 ≈ 355 ms). Subindo para **460800** baud em ambos os lados, o envio caiu para ~89 ms, elevando o teto teórico para cerca de **11 FPS**.
+2. **FPU.** A ESP emulava `double` por software. Todo o banco e toda a matemática do C++ foram convertidos para `float`, que roda direto na FPU de hardware.
+3. **Python (Haar e OpenCV).** No `cam.py`, o Haar Cascade passou a buscar rostos numa imagem reduzida pela metade (`fator_escala = 0.5`); o objeto `CLAHE`, pesado, passou a ser criado uma única vez, globalmente; e o redimensionamento foi padronizado com `cv2.INTER_AREA`, que evita distorções de textura (efeito moiré).
+4. **Vetorização com NumPy.** O cadastro demorava por causa de laços `for` em Python. A extração MB-LBP do `cadastrar_pessoa.py` foi reescrita com fatiamento de matrizes do NumPy, e a geração do banco ficou quase instantânea.
+
+> **Detalhe que importa:** o *mesmo* pré-processamento precisa ser usado no cadastro e ao vivo (mesmo recorte, mesma interpolação `INTER_AREA`, mesmo Tan & Triggs, mesma tabela de padrões uniformes). Se a foto cadastrada e a foto ao vivo forem tratadas de forma diferente, a distância perde o sentido.
+
+### Linha do tempo no Git
+
+Os commits ajudam a situar as fases no calendário (as fases se sobrepõem, e as correções finais vieram em lotes):
+
+| Marco no repositório | Fase |
+| :---- | :-: |
+| Primeiros commits: matriz de bordas, tentativa com o próprio rosto, troca do `.txt` por `.h`, criação do `esp-secundaria.ino` | 1 |
+| "Troca de algoritmo de rec": saída do Sobel | 2 |
+| Implementação do Viola-Jones (Haar Cascade) | 2 |
+| Mudanças no algoritmo, na ESP secundária e no `cam.py` | 3, 5 |
+| Mais imagens no banco; correção do *jittering* | 4 |
+| Sincronização do status da câmera com o atuador; ajuste do limiar LBP | 5, 6 |
+| HUD unificado no cadastro, MB-LBP otimizado, interpolação padronizada; organização do repositório e da página | 7 |
+
+## 6. Configuração final do sistema
+
+| Parâmetro | Valor | Onde está |
+| :---- | :---- | :---- |
+| Resolução da câmera | 640x480 | `cam.py` |
+| Detecção Haar | `scaleFactor` 1.15, `minNeighbors` 5, imagem a 50% | `cam.py` |
+| Imagem enviada à ESP | 64x64, cinza, Tan & Triggs | `cam.py` |
+| Serial | 460800 baud | `cam.py` e `esp-main.ino` |
+| Bloco MB-LBP / região | 3x3 pixels / 9x9 pixels | `esp-main.ino` |
+| Grade de histogramas | 5x5 (25 regiões) | `esp-main.ino` |
+| Bins por região | 59 (58 uniformes + 1 de ruído) | `esp-main.ino` |
+| Tamanho do vetor | 1475 `float` | `esp-main.ino` |
+| Distância | Qui-Quadrado ponderado | `esp-main.ino` |
+| **Limiar** | **12,6** | `esp-main.ino` (`threshold`) |
+| Tarefas FreeRTOS | `RxTask` (Core 0, prioridade 1), `ProcTask` (Core 1, prioridade 2) | `esp-main.ino` |
+| Confirmações para abrir | 3 seguidas | `esp-secundaria.ino` |
+| Movimento do servo / porta aberta / cooldown | 0,8 s / 5 s / 3 s | `esp-secundaria.ino` e `cam.py` |
+| Banco atual | 11 pessoas, 77 amostras | `banco_rostos.h` |
+
+## 7. Hardware e esquema elétrico
+
+### 7.1 ESP32 Principal (processamento)
+
 Conectada ao PC por USB, usada para a comunicação Serial (460800 baud). Sem fiação externa.
 
-### 6.2 ESP32 Secundária (atuador)
-O servomotor e a estabilização elétrica são montados no barramento da protoboard.
+### 7.2 ESP32 Secundária (atuador)
+
+O servomotor e a estabilização elétrica são montados na protoboard.
 
 | Componente | Pino da ESP32 (GPIO) | Conexão |
 | :---- | :---- | :---- |
@@ -137,72 +293,198 @@ O servomotor e a estabilização elétrica são montados no barramento da protob
 | LED vermelho | 21 | Perna longa (+), com resistor |
 | GND comum | GND | Fio do servo, perna (-) dos LEDs e perna curta (-) dos capacitores |
 | Alimentação do servo | VIN / 5V | Fio vermelho do servo e perna longa (+) dos capacitores |
-| Banco de Filtro | Paralelo 5V/GND | 3x Capacitores eletrolíticos de 100 µF |
+| Banco de filtro | Paralelo 5V/GND | 3x capacitores eletrolíticos de 100 µF |
 
-### 6.3 Consumo de memória do banco
-Para comportar os vetores expandidos da *Amostra Mais Próxima*, o firmware principal deve obrigatoriamente ser gravado com o esquema de partição **Huge APP**.
+### 7.3 Consumo de memória do banco
 
-## 7. Estrutura do repositório
+Para comportar os vetores da *Amostra Mais Próxima*, o firmware principal deve ser gravado com o esquema de partição **Huge APP**. Cada amostra ocupa 1475 x 4 bytes = 5900 bytes; 77 amostras ocupam cerca de 444 KB de Flash.
+
+## 8. Estrutura do repositório
+
+```
+reconhecimento-facial/
+├── esp-code/
+│   ├── esp-main/
+│   │   ├── esp-main.ino            Firmware da ESP32 principal
+│   │   └── banco_rostos.h          Banco de rostos (gerado pelo cadastro)
+│   └── esp-secundaria/
+│       └── esp-secundaria.ino      Firmware da ESP32 atuadora
+├── python-scripts/
+│   ├── cam.py                      Monitoramento ao vivo (câmera + HUD + log)
+│   ├── cadastrar_pessoa.py         Cadastro com interface e geração do .h
+│   ├── avaliar_limiar.py           Auditoria estatística (FAR, FRR, EER)
+│   ├── processar_banco_antigo.py   Processamento em lote de fotos já existentes
+│   └── haarcascade_frontalface_default.xml
+├── data/
+│   ├── relatorio_acessos.csv       Log de tentativas de acesso
+│   └── curvas_limiar.png           Curvas da avaliação do limiar
+├── docs/
+│   ├── README.md                   Este documento
+│   └── Reconhecimento_Facial_ESP32_Final.pdf   Slides da apresentação
+├── arquivos-antigos/               Scripts das primeiras fases (Sobel, LBP com 256 bins)
+├── index.html                      Animação interativa do projeto
+└── (imagens/, imagens_processadas/, rostos_brutos/ ficam fora do Git: .gitignore)
+```
 
 | Arquivo | Função | Situação |
 | :---- | :---- | :---- |
-| `esp-main.ino` | Firmware ESP32 Principal (Cálculo em Float, Baud 460800, Chi-2) | Atual |
-| `esp-secundaria.ino` | Firmware ESP32 Atuadora (FSM, aterramento lógico, PWM) | Atual |
-| `cam.py` | OpenCV em miniatura, HUD PiP unificado, recuperação Serial | Atual |
-| `cadastrar_pessoa.py` | Captura PiP, extração LBP vetorizada (NumPy), banco em float | Atual |
-| `avaliar_limiar.py` | Avaliação estática de precisão EER (FAR vs FRR) | Atual |
+| `esp-main.ino` | Firmware principal: FreeRTOS, MB-LBP, Qui-Quadrado ponderado, 1-NN, `float`, 460800 baud | Atual |
+| `esp-secundaria.ino` | Firmware do atuador: FSM, debounce, cooldown, aterramento lógico do servo | Atual |
+| `cam.py` | Haar em miniatura, Tan & Triggs, HUD com PiP, thread de Serial, log | Atual |
+| `cadastrar_pessoa.py` | Captura com PiP, MB-LBP vetorizado, exporta o banco em `float` | Atual |
+| `avaliar_limiar.py` | Avaliação estática: centroide vs. amostra, FAR, FRR e EER | Atual |
+| `processar_banco_antigo.py` | Converte fotos antigas para o formato do banco | Atual |
+| `arquivos-antigos/` | Sobel (fase 1) e LBP com 256 bins e centroides (fase 2) | Histórico |
 
-*(Scripts legados foram mantidos intencionalmente no histórico de commits para documentar a evolução do projeto).*
+*As pastas de fotos (`imagens`, `imagens_processadas`, `rostos_brutos`) estão no `.gitignore` de propósito: são dados biométricos de pessoas e não devem ser publicados.*
 
-## 8. Como reproduzir o projeto
+## 9. Como reproduzir o projeto
 
-### 8.1 Pré-requisitos
+### 9.1 Pré-requisitos
 
-- Arduino IDE com suporte a placas ESP32 e biblioteca `ESP32Servo`.  
-- Python 3.10+ com bibliotecas: `pip install opencv-python pyserial numpy pandas`
+- Arduino IDE com suporte a placas ESP32 e a biblioteca `ESP32Servo`.
+- Python 3.10+ com: `pip install opencv-python pyserial numpy matplotlib`
+- O cadastro usa `tkinter` (já vem com o Python no Windows; no Linux: `sudo apt install python3-tk`).
 
-### 8.2 Gravando as placas
+### 9.2 Gravando as placas
 
-1. Grave o `esp-secundaria.ino` na placa atuadora.  
-2. Anote o MAC Address da atuadora e atualize a variável `macESP2` no `esp-main.ino`.  
-3. Grave o `esp-main.ino` na placa principal utilizando Tools > Partition Scheme > **Huge APP**. (Certifique-se de fechar o Monitor Serial após isso).
+1. Grave o `esp-secundaria.ino` na placa atuadora e descubra o MAC dela.
+2. Atualize `macESP2` no `esp-main.ino` com o MAC da atuadora.
+3. Grave o `esp-main.ino` na placa principal com *Tools > Partition Scheme > **Huge APP***. Feche o Monitor Serial depois (ele ocupa a porta que o `cam.py` precisa).
 
-### 8.3 Ajustes Operacionais (Windows vs Linux)
+### 9.3 Ajustes por sistema operacional
 
-Ao abrir os arquivos `cam.py` e `cadastrar_pessoa.py`, ajuste dois detalhes cruciais dependendo do seu sistema operacional:
+Nos arquivos `cam.py` e `cadastrar_pessoa.py`, ajuste:
 
-**Se usar Windows:**
-- Ajuste a variável serial: `SERIAL_PORT = 'COM7'` (ou a COM correta).
-- A captura de vídeo exige `cv2.CAP_DSHOW` para evitar lentidão ao iniciar a câmera:
+**Windows**
+- `SERIAL_PORT = 'COM7'` (ou a COM correta).
+- A captura usa `cv2.CAP_DSHOW`, que evita lentidão ao abrir a câmera:
   ```python
   cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
   ```
 
-**Se usar Linux (Ubuntu / Mint):**
-- Ajuste a porta: `SERIAL_PORT = '/dev/ttyUSB0'` (Lembre de dar permissão: `sudo chmod a+rw /dev/ttyUSB0`).
-- Remova a flag do DSHOW, deixando a captura padrão:
+**Linux (Ubuntu / Mint)**
+- `SERIAL_PORT = '/dev/ttyUSB0'` (dê permissão: `sudo chmod a+rw /dev/ttyUSB0`).
+- Remova o `CAP_DSHOW`:
   ```python
   cap = cv2.VideoCapture(0)
   ```
 
-### 8.4 Cadastrando e Executando
+### 9.3.1 Onde executar
 
-- Para cadastrar usuários: `python3 cadastrar_pessoa.py`. Após cadastrar, **regrave o `esp-main.ino`** para embarcar o novo `banco_rostos.h`.
-- Para monitorar o acesso em tempo real: `python3 cam.py`.
+Os scripts usam caminhos relativos. Execute-os de dentro da pasta `python-scripts/`: o cadastro grava o `banco_rostos.h` em `../esp-code/esp-main/`, e o `cam.py` grava o log em `../data/`.
 
-## 9. Auditoria de acessos
+### 9.4 Cadastrando e executando
 
-Tentativas são registradas em `relatorio_acessos.csv`. Para mitigar o "roubo de identidade" momentâneo de invasores sendo aceitos devido a picos anômalos de frames, o sistema possui lógica estrita no Python que exige **3 confirmações consecutivas do mesmo nome de usuário** para autorizar o envio físico do comando.
+1. **Cadastrar:** `python3 cadastrar_pessoa.py`. Digite o nome (sem espaços), pressione `c` para cada foto (varie ângulo e iluminação; umas 5 ou 6 por pessoa) e `q` para terminar.
+2. **Regravar a ESP principal.** O banco vive dentro do firmware: depois de cadastrar, grave de novo o `esp-main.ino` para embarcar o novo `banco_rostos.h`.
+3. **Monitorar:** `python3 cam.py` (tecla `q` para sair).
+4. **Avaliar o limiar:** `python3 avaliar_limiar.py --pasta imagens_processadas`.
 
-## 10. Limitações conhecidas e trabalhos futuros
+## 10. Auditoria de acessos e escolha do limiar
 
-- **Sem alinhamento de olhos:** Rotações pesadas do rosto distorcem a pontuação do Qui-Quadrado. Adicionar um classificador para olhos mitigaria isso.  
-- **Vivacidade (Spoofing):** Não distingue um rosto real de uma foto em celular.  
-- **Tracking Constante:** Detectamos no OpenCV frame a frame. O uso de um Tracker (ex: KCF) aliviaria a CPU, embora traga riscos ao alinhamento preciso do MB-LBP.
-- **Armazenamento:** Cada cadastro exige flash da placa. Transferir o `.h` para o LittleFS eliminaria a necessidade de recompilar.
+### 10.1 Log de acessos
 
-## 11. Considerações finais
+Cada resultado aparece no HUD e é gravado em `data/relatorio_acessos.csv`, no formato `Data_Hora, Nome, Status, Distancia_LBP`, com no máximo uma linha a cada 3 segundos (anti-spam). O status é `LIBERADO` ou `BARRADO`.
 
-A parte mais difícil do projeto foi o processamento de imagens e otimização matemática. O hardware é simples (uma ESP via cabo e outra com servo/LEDs), onde resolvi problemas de brownout rapidamente. Já o reconhecimento facial exigiu refatoração pesada. 
+O `cam.py` só marca `LIBERADO` depois de 3 respostas seguidas apontando para a **mesma pessoa**, o que evita que uma oscilação momentânea entre dois nomes apareça como liberação.
 
-A principal lição é que o ajuste fino de algoritmos (como largar os Centroides genéricos pela Amostra Mais Próxima, ou comprimir os histogramas para usar a FPU da ESP32 de forma nativa) e o rastreamento dos gargalos (como saltar o Baud Rate para 460800) impactam a fluidez exponencialmente mais do que tentar corrigir tudo trocando placas ou aumentando a resolução de câmeras. O projeto deixou de ser uma prova de software conceitual para se consolidar como um sistema biometrial robusto de tempo real.
+### 10.2 FAR, FRR e EER (a "gangorra" do limiar)
+
+Todo limiar é um compromisso entre dois erros:
+
+- **FAR** (*False Acceptance Rate*): impostores que entram. Cresce quando o limiar é frouxo (alto).
+- **FRR** (*False Rejection Rate*): pessoas cadastradas barradas. Cresce quando o limiar é rígido (baixo).
+- **EER** (*Equal Error Rate*): o ponto onde as duas curvas se cruzam. É o limiar "equilibrado".
+
+O `avaliar_limiar.py` calcula essas curvas para cada variante do algoritmo e a **escolha do limiar sai de dados**, não de palpite. O valor em uso no firmware é **12,6**, e as distâncias observadas no log ficam em torno de 8 a 14, o que faz sentido para essa escala.
+
+## 11. Material de apoio: slides e animação
+
+Além deste README, o repositório traz dois materiais pensados para aula:
+
+- **`docs/Reconhecimento_Facial_ESP32_Final.pdf`:** apresentação de 75 slides, em tom didático. Parte dos fundamentos (a imagem como tabela de números, tons de cinza, como achar o rosto) e segue as fases do projeto até o fechamento. Os slides agrupam a otimização final no bloco "Mundo físico".
+- **`index.html`:** animação interativa chamada "Uma pessoa chega à porta". Ela segue um rosto saindo da webcam, passando pelo Python e pela ESP principal, até a ESP que abre a porta; mostra o contador de acertos seguidos (0/3), a máquina de estados da porta, as curvas de FAR/FRR/EER com o limiar e um mapa arquivo a arquivo do projeto. Abra o arquivo no navegador (ou pela página publicada do repositório). Os botões controlam a animação, que também roda sozinha.
+
+## 12. Limitações conhecidas e trabalhos futuros
+
+- **Sem alinhamento de olhos.** Rotações fortes do rosto distorcem a pontuação. Detectar os olhos e alinhar o rosto antes do recorte mitigaria isso. (O cadastro já guarda recortes brutos com margem e as caixas em `rostos_brutos/`, que podem servir de base.)
+- **Sem prova de vivacidade (*spoofing*).** O sistema não distingue um rosto real de uma foto no celular.
+- **Debounce do atuador não confere identidade.** A ESP atuadora recebe só um `bool`: três "reconhecido" seguidos abrem a porta mesmo que venham de pessoas diferentes. Enviar também o ID da pessoa no pacote ESP-NOW fecharia essa brecha.
+- **Detecção quadro a quadro.** O Haar roda em todo frame. Um *tracker* (por exemplo KCF) aliviaria a CPU, com o risco de prejudicar o alinhamento preciso exigido pelo MB-LBP.
+- **Banco dentro do firmware.** Cada cadastro exige regravar a placa. Mover o banco para o LittleFS eliminaria a recompilação.
+- **Validação ainda otimista.** As curvas atuais usam *leave-one-out* nas fotos de uma mesma sessão. Uma avaliação com fotos de outros dias e de pessoas fora do banco (`--teste`) daria uma medida mais honesta.
+- **Escala do banco.** O tempo de classificação cresce linearmente com o número de amostras (cada foto custa 1475 comparações por quadro).
+
+## 13. Q&A
+
+**Por que não comparar a imagem pixel a pixel?**
+Porque a luz e o ângulo mudam todos os pixels. Foi exatamente o que deu errado na fase 1.
+
+**O que é o "Efeito Sopa"?**
+É o que acontece ao representar uma pessoa pela média de várias fotos (o centroide): a média borra os detalhes e vira um rosto genérico, que atrai visitantes parecidos com "qualquer um". A cura foi guardar e comparar cada foto separadamente.
+
+**Por que Qui-Quadrado e não Euclidiana?**
+A Euclidiana deixa os padrões muito frequentes dominarem o resultado. O Qui-Quadrado divide a diferença pela soma, e assim padrões raros (como cantos dos olhos), que carregam muita identidade, passam a pesar corretamente.
+
+**Por que reduzir de 256 para 59 padrões?**
+Para caber na memória (vetor de 6400 para 1475 números) e para descartar códigos que são só ruído, ficando com as bordas e quinas úteis.
+
+**Por que `float` e não `double`?**
+A ESP32 tem FPU só para 32 bits. `double` é emulado por software, muito mais lento.
+
+**Por que dois núcleos?**
+Para a leitura da Serial (I/O) nunca disputar tempo com a matemática. O Core 1 dorme até a imagem chegar e só então trabalha.
+
+**Por que a atuadora não usa `delay()`?**
+Porque `delay()` deixaria a placa surda ao rádio. Com a máquina de estados e o `millis()`, o `loop` roda milhares de vezes por segundo e continua ouvindo o ESP-NOW.
+
+**Por que o pino do servo era forçado em LOW?**
+Sem o PWM, o pino flutuante age como antena e capta o ruído do rádio, fazendo o servo tremer. Aterrar o pino (0 V) elimina essa antena.
+
+**Por que o Haar usa `scaleFactor` 1.15 na câmera e 1.05 no processamento em lote?**
+Ao vivo, o FPS importa e a varredura em saltos de 15% é mais leve. Em lote, não há pressa, então vale a varredura minuciosa de 5% em 5%.
+
+**Por que a Serial a 460800 baud?**
+Para enviar 4096 bytes em ~89 ms em vez de ~355 ms.
+
+**Como o limiar foi escolhido?**
+Pelo EER, no `avaliar_limiar.py`: o ponto em que a taxa de impostores aceitos é igual à de pessoas cadastradas barradas.
+
+## 14. Considerações finais
+
+A parte mais difícil do projeto foi o processamento de imagens e a otimização matemática. O hardware é simples (uma ESP via cabo e outra com servo e LEDs), e os problemas elétricos (brownout e jitter) foram resolvidos rapidamente. Já o reconhecimento facial exigiu refatoração pesada, e foi onde as sete fases deixaram mais lições:
+
+1. **Diagnosticar antes de corrigir.** O "Efeito Sopa" só foi entendido quando o `avaliar_limiar.py` mostrou, com números, que o problema estava na média e não na câmera.
+2. **Ajuste fino de algoritmo vale mais que hardware melhor.** Largar os centroides pela Amostra Mais Próxima, comprimir os histogramas e usar a FPU nativamente pesaram mais do que trocar de placa ou aumentar a resolução da câmera.
+3. **Meça os gargalos.** Subir o baud rate de 115200 para 460800 e reduzir o quadro do Haar à metade foram ganhos enormes, e baratos, obtidos por medir antes de otimizar.
+4. **Tempo real é disciplina.** Sem `delay()` longo, com tarefas separadas e máquina de estados, o sistema continua responsivo enquanto a porta se move.
+5. **Cadastro e produção precisam falar a mesma língua.** O mesmo pré-processamento nos dois lados é condição para a distância fazer sentido.
+
+O projeto deixou de ser uma prova de conceito para se consolidar como um sistema biométrico de tempo real que roda inteiro em microcontrolador.
+
+## 15. Glossário
+
+| Termo | Significado |
+| :---- | :---- |
+| **Pixel** | Menor ponto da imagem; em cinza, um número de 0 a 255. |
+| **Haar Cascade (Viola-Jones)** | Detector de rostos que procura padrões claros e escuros (como olhos mais escuros que as bochechas). |
+| **Tan & Triggs** | Sequência gama + DoG + CLAHE para tirar o efeito da iluminação. |
+| **CLAHE** | Equalização de contraste por blocos, com limite para não amplificar ruído. |
+| **LBP / MB-LBP** | Código binário que descreve a textura local; a versão MB usa blocos em vez de pixels soltos. |
+| **Padrão uniforme** | Código LBP com no máximo 2 transições 0↔1; 58 deles, mais 1 balde de ruído = 59. |
+| **Imagem integral** | Tabela de somas acumuladas que permite somar qualquer retângulo com 4 leituras. |
+| **Normalização L1** | Dividir cada valor do histograma pela soma, para comparar regiões de tamanhos diferentes. |
+| **Centroide** | Média de todas as fotos de uma pessoa (abordagem abandonada). |
+| **Nearest Neighbor (1-NN)** | Classificar pela foto individual mais parecida do banco. |
+| **Qui-Quadrado (χ²)** | Distância entre histogramas: soma de `(a-b)² / (a+b)`. |
+| **FAR / FRR / EER** | Falsa aceitação / falsa rejeição / ponto onde as duas são iguais. |
+| **Leave-one-out** | Teste que retira uma foto do banco e a usa como visitante. |
+| **FPU** | Unidade de hardware para contas com `float`. |
+| **FreeRTOS** | Sistema operacional de tempo real que roda na ESP32 e divide o trabalho em tarefas. |
+| **FSM** | Máquina de estados finitos: o sistema está sempre em um estado e muda por eventos. |
+| **Debounce** | Exigir várias confirmações seguidas antes de agir, para ignorar leituras isoladas. |
+| **ESP-NOW** | Protocolo de rádio entre ESP32 pelo endereço MAC, sem roteador. |
+| **Jitter / EMI** | Tremor do servo causado por interferência eletromagnética no pino de sinal. |
+| **Brownout** | Queda de tensão que reinicia a placa. |
+| **Baud rate** | Velocidade da Serial em símbolos por segundo (bits, na prática). |
