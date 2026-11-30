@@ -40,6 +40,10 @@ Este trabalho implementa um sistema de controle de acesso por reconhecimento fac
 
 O projeto uniu duas disciplinas: Processamento de Imagens (filtros, extração de características, classificação) e Sistemas de Tempo Real (tarefas em paralelo no FreeRTOS, comunicação sem fio, máquina de estados e tratamento de concorrência no atuador). O hardware é simples, e a maior parte do esforço foi dedicada ao processamento de imagens e à otimização matemática, áreas em que as abordagens iniciais falharam e precisaram ser refinadas ao longo do desenvolvimento.
 
+<p align="center">
+  <a href="https://www.linkedin.com/feed/update/urn:li:ugcPost:7532852251506331648">Vídeo: Demonstração do Controle de Acesso</a>
+</p>
+
 Como boa parte do que está documentado aqui nasceu de coisas que deram errado e precisaram de solução, **o histórico de desenvolvimento (seção 5) é o coração deste documento**: cada fase conta qual era o problema, como ele foi diagnosticado, o que foi feito e o que se aprendeu.
 
 **O sistema hoje, em números:**
