@@ -40,7 +40,8 @@ def aplicar_tan_triggs(imagem_cortada):
 # =========================================================================
 # 2. CONFIGURAÇÕES DE HARDWARE E SINCRONIA
 # =========================================================================
-SERIAL_PORT = 'COM7' 
+#SERIAL_PORT = 'COM7' 
+SERIAL_PORT = '/dev/ttyUSB0'
 BAUD_RATE = 460800 # OTIMIZAÇÃO: 4x mais rápido que o padrão 115200. Reduz a latência do cabo USB.
 WIDTH = 64
 HEIGHT = 64
@@ -212,7 +213,8 @@ caminho_cascade = os.path.join(pasta_script, 'haarcascade_frontalface_default.xm
 
 # OBS: CAP_DSHOW faz a câmera subir instantaneamente no Windows via DirectShow.
 # Quando rodar no Linux, remova o "cv2.CAP_DSHOW".
-cap = cv2.VideoCapture(0, cv2.CAP_DSHOW) 
+#cap = cv2.VideoCapture(0, cv2.CAP_DSHOW) 
+cap = cv2.VideoCapture(0)
 
 # Força resolução 640x480 para economizar memória e ciclos de CPU
 cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)

@@ -5,6 +5,7 @@ import numpy as np
 import glob
 import re
 import csv
+import os
 from datetime import datetime
 import tkinter as tk
 from tkinter import simpledialog
@@ -25,9 +26,6 @@ BINS = 59 # 58 padrões uniformes + 1 bin que agrupa todo o ruído não-uniforme
 TAMANHO_VETOR = GRID_X * GRID_Y * BINS # Reduziu de 6400 para 1475 floats
 
 pasta_processadas = 'imagens_processadas'
-# O '..' faz o script voltar uma pasta (sair de python_scripts), entrar em arduino_code e depois em esp_main
-caminho_esp32 = os.path.join('..', 'esp-code', 'esp-main', 'banco_rostos.h')
-
 pasta_brutas = 'rostos_brutos'
 
 if not os.path.exists(pasta_processadas):
@@ -145,7 +143,8 @@ nome_usuario = nome_usuario.strip()
 pasta_script = os.path.dirname(os.path.abspath(__file__))
 caminho_cascade = os.path.join(pasta_script, 'haarcascade_frontalface_default.xml')
 
-cap = cv2.VideoCapture(0, cv2.CAP_DSHOW) 
+#cap = cv2.VideoCapture(0, cv2.CAP_DSHOW) 
+cap = cv2.VideoCapture(0)
 cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
 
@@ -260,7 +259,11 @@ for arquivo in arquivos:
 # =========================================================================
 # PARTE 3: CRIANDO O .H (Agora com lookup table e todos os vetores)
 # =========================================================================
-print(f"\n[3/3] GERANDO ARQUIVO C++ EM: {caminho_esp32}")
+import os
+pasta_script = os.path.dirname(os.path.abspath(__file__))
+caminho_banco = os.path.join(pasta_script, '..', 'esp-code', 'esp-main', 'banco_rostos.h')
+
+print(f"\n[3/3] GERANDO ARQUIVO C++ EM: {caminho_banco}")
 
 try:
     todas_amostras = []
@@ -272,9 +275,10 @@ try:
             todas_amostras.append(vetor)
             labels_amostras.append(id_pessoa)
 
-    with open(caminho_esp32, "w") as f:
+    with open(caminho_banco, "w", encoding='utf-8') as f:
         f.write("#ifndef BANCO_ROSTOS_H\n#define BANCO_ROSTOS_H\n\n#include <Arduino.h>\n\n")
         f.write(f"const int NUM_PESSOAS = {len(nomes)};\n")
+        # ... O resto do seu código continua normal daqui para baixo
         f.write(f"const int NUM_AMOSTRAS = {len(todas_amostras)};\n\n")
         
         f.write("const uint8_t TAB59[256] = {\n    ")
