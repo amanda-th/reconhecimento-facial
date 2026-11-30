@@ -2,3 +2,4 @@
 * text=auto
 esp-code/esp-main/banco_rostos.h linguist-generated=true
 *.html linguist-generated=true
+*.xml linguist-vendored=true
