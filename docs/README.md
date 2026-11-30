@@ -11,7 +11,7 @@
 Projeto desenvolvido para as disciplinas de Processamento de Imagens e Sistemas de Tempo Real (UERGS).
 
 **Linguagens:** C/C++ (firmware das duas ESP32, via Arduino IDE) e Python (captura, pré-processamento e geração do banco de rostos).
-
+ 
 ---
 
 ## Sumário
