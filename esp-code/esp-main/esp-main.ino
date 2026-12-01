@@ -205,7 +205,7 @@ void processImageTask(void *pvParameters) {
 
         // E. DECISÃO FINAL E TRANSMISSÃO RÁDIO
         // Limiar de segurança definido estatisticamente via avaliação FAR/FRR (Ponto EER)
-        float threshold = 12.6f;
+        float threshold = 10.36f; // Limiar final
         bool ehOAluno = (menorDistancia <= threshold);
 
         dadosEnvio.reconhecido = ehOAluno;
