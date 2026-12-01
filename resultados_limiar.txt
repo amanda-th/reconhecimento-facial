@@ -1,0 +1,38 @@
+
+==================================================
+ RESULTADOS DA AUDITORIA DE LIMIAR (FAR / FRR)
+==================================================
+
+[ A atual (256 bins, contagem, euclid) | Modo: CENTROIDE ]
+ -> Taxa de Erro (EER): 18.33%
+ -> LIMIAR MATEMÁTICO IDEAL: 91.9385
+
+[ A atual (256 bins, contagem, euclid) | Modo: AMOSTRA ]
+ -> Taxa de Erro (EER): 11.67%
+ -> LIMIAR MATEMÁTICO IDEAL: 111.2834
+
+[ B 256 bins, L1 por celula, chi2 | Modo: CENTROIDE ]
+ -> Taxa de Erro (EER): 13.33%
+ -> LIMIAR MATEMÁTICO IDEAL: 15.9067
+
+[ B 256 bins, L1 por celula, chi2 | Modo: AMOSTRA ]
+ -> Taxa de Erro (EER): 8.33%
+ -> LIMIAR MATEMÁTICO IDEAL: 17.7574
+
+[ C uniforme 59, L1, chi2 | Modo: CENTROIDE ]
+ -> Taxa de Erro (EER): 16.67%
+ -> LIMIAR MATEMÁTICO IDEAL: 8.1168
+
+[ C uniforme 59, L1, chi2 | Modo: AMOSTRA ]
+ -> Taxa de Erro (EER): 10.00%
+ -> LIMIAR MATEMÁTICO IDEAL: 9.2642
+
+[ F C + pesos do firmware (chi2 ponderado) | Modo: CENTROIDE ]
+ -> Taxa de Erro (EER): 15.00%
+ -> LIMIAR MATEMÁTICO IDEAL: 8.9638
+
+[ F C + pesos do firmware (chi2 ponderado) | Modo: AMOSTRA ]
+ -> Taxa de Erro (EER): 8.33%
+ -> LIMIAR MATEMÁTICO IDEAL: 10.3640
+
+Auditoria Estatística do Limiar Finalizada. Pronto para apresentar.

@@ -287,27 +287,40 @@ def main():
             resultados[(nome_v, clf)] = r
             Dmats[(nome_v, clf)] = (D, None)
 
-    print("\n" + "="*50)
-    print(" RESULTADOS DA AUDITORIA DE LIMIAR (FAR / FRR)")
-    print("="*50)
+    # Construindo o texto de saída
+    linhas_saida = []
+    linhas_saida.append("\n" + "="*50)
+    linhas_saida.append(" RESULTADOS DA AUDITORIA DE LIMIAR (FAR / FRR)")
+    linhas_saida.append("="*50)
     
     for (nome_v, clf), r in resultados.items():
         s_g = r["loo"]["s_g"] # Distâncias dos Genuínos (Donos)
         s_i = r["loo"]["s_i"] # Distâncias dos Impostores
         
-        # Chama a função que você já criou para calcular a gangorra de erros
         T, far, frr = curvas(s_g, s_i)
         
-        # Encontra o EER (Ponto de cruzamento perfeito entre FAR e FRR)
         eer_idx = np.argmin(np.abs(far - frr))
         eer_val = (far[eer_idx] + frr[eer_idx]) / 2
         limiar_ideal = T[eer_idx]
         
-        print(f"\n[ {nome_v} | Modo: {clf.upper()} ]")
-        print(f" -> Taxa de Erro (EER): {eer_val*100:.2f}%")
-        print(f" -> LIMIAR MATEMÁTICO IDEAL: {limiar_ideal:.4f}")
-
-    print("\nAuditoria Estatística do Limiar Finalizada. Pronto para apresentar.")
+        linhas_saida.append(f"\n[ {nome_v} | Modo: {clf.upper()} ]")
+        linhas_saida.append(f" -> Taxa de Erro (EER): {eer_val*100:.2f}%")
+        linhas_saida.append(f" -> LIMIAR MATEMÁTICO IDEAL: {limiar_ideal:.4f}")
+ 
+    linhas_saida.append("\nAuditoria Estatística do Limiar Finalizada. Pronto para apresentar.")
+    
+    # Junta tudo em uma única string
+    texto_final = "\n".join(linhas_saida)
+    
+    # 1. Imprime no terminal normalmente
+    print(texto_final)
+    
+    # 2. Salva no arquivo de texto
+    caminho_arquivo = os.path.join(a.saida, "resultados_limiar.txt")
+    with open(caminho_arquivo, "w", encoding="utf-8") as f:
+        f.write(texto_final)
+        
+    print(f"\n[+] Resultados salvos com sucesso em: {os.path.abspath(caminho_arquivo)}")
 
 if __name__ == "__main__":
     main()
