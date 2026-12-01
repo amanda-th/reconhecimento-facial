@@ -53,7 +53,8 @@ Como boa parte do que está documentado aqui nasceu de coisas que deram errado e
 | Imagem enviada à ESP32 | 64x64 pixels (4096 bytes) |
 | Vetor de características por foto | 1475 números (25 regiões x 59 padrões) |
 | Distância de comparação | Qui-Quadrado ponderado, vizinho mais próximo |
-| Limiar de decisão | 12,6 |
+| Limiar de decisão | 10,36 (ponto de EER da configuração final) |
+| Banco de rostos | 5 pessoas, 60 amostras |
 | Velocidade da Serial | 460800 baud |
 | Confirmações seguidas para abrir a porta | 3 |
 
@@ -99,8 +100,8 @@ Para quem está vendo o sistema pela primeira vez, este é o "filme" completo de
 | 4 | PC → ESP | O PC envia o caractere `S` e os 4096 bytes pela Serial. |
 | 5 | ESP principal (Core 0) | A tarefa de I/O junta os bytes e "toca a campainha" para o Core 1. |
 | 6 | ESP principal (Core 1) | Imagem integral → MB-LBP → histogramas 5x5 → normalização L1. |
-| 7 | ESP principal (Core 1) | Compara o vetor com cada uma das 77 amostras (Qui-Quadrado ponderado) e guarda a menor distância. |
-| 8 | ESP principal | Se a menor distância for ≤ 12,6, o veredito é "reconhecido". Envia o `bool` por ESP-NOW e responde ao PC por texto. |
+| 7 | ESP principal (Core 1) | Compara o vetor com cada uma das 60 amostras (Qui-Quadrado ponderado) e guarda a menor distância. |
+| 8 | ESP principal | Se a menor distância for ≤ 10,36, o veredito é "reconhecido". Envia o `bool` por ESP-NOW e responde ao PC por texto. |
 | 9 | ESP atuadora | A cada "reconhecido" soma 1 no contador; ao chegar em 3 seguidos, abre a porta. Um "negado" zera o contador. |
 | 10 | ESP atuadora | A máquina de estados abre, mantém aberta por 5 s, fecha e entra em cooldown de 3 s. |
 | 11 | PC | A tela mostra o nome, a distância e a fase da porta; o resultado é gravado no CSV. |
@@ -217,18 +218,25 @@ A reescrita da arquitetura de classificação foi guiada pelo script de auditori
 **As quatro correções:**
 
 1. **Amostra Mais Próxima (Nearest Neighbor).** Fim dos centroides. O banco passou a guardar **cada foto separadamente**, e o visitante é testado contra todas. Se o Gustavo para na porta com sombra no lado esquerdo, a ESP encontra a foto que também tinha sombra no lado esquerdo e crava a identidade. Em vez de uma chance genérica, ele passa a ter várias chances reais de acerto.
-2. **Padrões Uniformes (256 → 59).** Guardar dezenas de fotos individuais estouraria a memória, então o vetor encolheu de 6400 para **1475** números. Para as 77 fotos atuais: cerca de 444 KB em vez de cerca de 1,9 MB.
+2. **Padrões Uniformes (256 → 59).** Guardar dezenas de fotos individuais estouraria a memória, então o vetor encolheu de 6400 para **1475** números. Para as 60 fotos atuais: cerca de 346 KB em vez de cerca de 1,5 MB.
 3. **Distância Qui-Quadrado.** Substituiu a Euclidiana (onde um único padrão muito frequente "engolia" os detalhes raros, como cantos dos olhos). As distâncias caíram para a faixa de 5 a 15.
 4. **Pesos regionais.** O script mostrou que queixo e barba geravam ruído. Foi criada a matriz `PESOS_REGIAO` no C++: olhos e nariz valem **x2,0**, o queixo vale **x0,2**.
 
 **Como cada correção ajudou** (taxa de erro igual, EER, no teste *leave-one-out* do `avaliar_limiar.py`; menor é melhor):
 
-| Variante | Características | EER |
-| :---- | :---- | :-: |
-| A, centroide | 256 padrões, Euclidiana, média das fotos | 11,7% |
-| A, amostra | 256 padrões, Euclidiana, foto mais próxima | 9,1% |
-| B, amostra | 256 padrões, L1 por região, Qui-Quadrado | 9,1% |
-| **F, amostra (final)** | **59 padrões, L1, Qui-Quadrado + pesos regionais** | **7,8%** |
+| Variante | Características | EER centroide | EER amostra | Limiar do EER (amostra) |
+| :---- | :---- | :-: | :-: | :-: |
+| A | 256 padrões, contagem, Euclidiana | 18,33% | 11,67% | 111,28 |
+| B | 256 padrões, L1 por região, Qui-Quadrado | 13,33% | 8,33% | 17,76 |
+| C | 59 padrões uniformes, L1, Qui-Quadrado | 16,67% | 10,00% | 9,26 |
+| **F (final)** | **C + pesos regionais (Qui-Quadrado ponderado)** | 15,00% | **8,33%** | **10,36** |
+
+**Leitura da tabela:**
+
+- A amostra mais próxima vence o centroide nas quatro variantes (de 5,0 a 6,7 pontos percentuais).
+- Passar de 256 para 59 padrões (B para C) piora o EER de 8,33% para 10,00%, mas encolhe o vetor 4,3 vezes (6400 para 1475 números). Os pesos regionais (F) recuperam os 8,33% com o vetor pequeno.
+- Em relação à variante de partida (A, centroide, 18,33%), a configuração final reduz o EER em mais da metade.
+- O limiar que iguala FAR e FRR na configuração final é **10,36**, valor usado no firmware. (As escalas dos limiares mudam de variante para variante, por isso só o da F importa para o sistema.)
 
 ![Curvas de avaliação do limiar](../data/curvas_limiar.png)
 
@@ -274,11 +282,11 @@ Os commits ajudam a situar as fases no calendário (as fases se sobrepõem, e as
 | Bins por região | 59 (58 uniformes + 1 de ruído) | `esp-main.ino` |
 | Tamanho do vetor | 1475 `float` | `esp-main.ino` |
 | Distância | Qui-Quadrado ponderado | `esp-main.ino` |
-| **Limiar** | **12,6** | `esp-main.ino` (`threshold`) |
+| **Limiar** | **10,36** | `esp-main.ino` (`threshold`) |
 | Tarefas FreeRTOS | `RxTask` (Core 0, prioridade 1), `ProcTask` (Core 1, prioridade 2) | `esp-main.ino` |
 | Confirmações para abrir | 3 seguidas | `esp-secundaria.ino` |
 | Movimento do servo / porta aberta / cooldown | 0,8 s / 5 s / 3 s | `esp-secundaria.ino` e `cam.py` |
-| Banco atual | 11 pessoas, 77 amostras | `banco_rostos.h` |
+| Banco atual | 5 pessoas, 60 amostras | `banco_rostos.h` |
 
 ## 7. Hardware e esquema elétrico
 
@@ -301,7 +309,7 @@ O servomotor e a estabilização elétrica são montados na protoboard.
 
 ### 7.3 Consumo de memória do banco
 
-Para comportar os vetores da *Amostra Mais Próxima*, o firmware principal deve ser gravado com o esquema de partição **Huge APP**. Cada amostra ocupa 1475 x 4 bytes = 5900 bytes; 77 amostras ocupam cerca de 444 KB de Flash.
+Para comportar os vetores da *Amostra Mais Próxima*, o firmware principal deve ser gravado com o esquema de partição **Huge APP**. Cada amostra ocupa 1475 x 4 bytes = 5900 bytes; 60 amostras ocupam cerca de 346 KB de Flash.
 
 ## 8. Estrutura do repositório
 
@@ -401,7 +409,7 @@ Todo limiar é um compromisso entre dois erros:
 - **FRR** (*False Rejection Rate*): pessoas cadastradas barradas. Cresce quando o limiar é rígido (baixo).
 - **EER** (*Equal Error Rate*): o ponto onde as duas curvas se cruzam. É o limiar "equilibrado".
 
-O `avaliar_limiar.py` calcula essas curvas para cada variante do algoritmo e a **escolha do limiar sai de dados**, não de palpite. O valor em uso no firmware é **12,6**, e as distâncias observadas no log ficam em torno de 8 a 14, o que faz sentido para essa escala.
+O `avaliar_limiar.py` calcula essas curvas para cada variante do algoritmo e a **escolha do limiar sai de dados**, não de palpite. Para a configuração final (variante F, amostra mais próxima), o EER é de 8,33% e o limiar correspondente é **10,36**, que é o valor em uso no firmware. As distâncias observadas no log ficam em torno de 7,5 a 15,5, o que faz sentido para essa escala.
 
 ## 11. Material de apoio: slides e animação
 
@@ -453,7 +461,7 @@ Ao vivo, o FPS importa e a varredura em saltos de 15% é mais leve. Em lote, nã
 Para enviar 4096 bytes em ~89 ms em vez de ~355 ms.
 
 **Como o limiar foi escolhido?**
-Pelo EER, no `avaliar_limiar.py`: o ponto em que a taxa de impostores aceitos é igual à de pessoas cadastradas barradas.
+Pelo EER, no `avaliar_limiar.py`: o ponto em que a taxa de impostores aceitos é igual à de pessoas cadastradas barradas. Para a configuração final, esse ponto é 10,36.
 
 ## 14. Considerações finais
 
