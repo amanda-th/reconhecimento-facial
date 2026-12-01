@@ -316,7 +316,7 @@ def main():
     print(texto_final)
     
     # 2. Salva no arquivo de texto
-    caminho_arquivo = os.path.join(a.saida, "resultados_limiar.txt")
+    caminho_arquivo = os.path.join(a.saida, "data/resultados_limiar.txt")
     with open(caminho_arquivo, "w", encoding="utf-8") as f:
         f.write(texto_final)
         
