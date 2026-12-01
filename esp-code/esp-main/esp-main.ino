@@ -5,6 +5,9 @@
 
 #include "banco_rostos.h" 
 
+// COMPILAR RÁPIDO NO LINUX (MUDE PRA SUA PLACA)
+// arduino-cli compile --upload --port /dev/ttyUSB0 --fqbn esp32:esp32:esp32cam esp-main.ino
+
 // =========================================================================
 // 1. CONFIGURAÇÕES DO LBP E COMPRESSÃO
 // =========================================================================
