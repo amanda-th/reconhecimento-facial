@@ -100,7 +100,7 @@ contador_reconhecimento = 0
 nome_candidato = ""
 
 try:
-    esp_serial = serial.Serial(SERIAL_PORT, BAUD_RATE, timeout=1.0)
+    esp_serial = serial.Serial(SERIAL_PORT, BAUD_RATE, timeout=2.0)
     print(f"Sucesso: Conectado a {SERIAL_PORT}")
 except Exception as e:
     print(f"Erro ao abrir a porta serial.\n{e}")
@@ -135,8 +135,10 @@ def thread_comunicacao_esp():
                 esp_serial.write(b'S')
                 esp_serial.write(image_bytes)
                 
-                # Bloqueia a thread atual até receber a resposta com a distância do LBP
+                
+                # a esp nao tava se comunicando. dps descobri q era o cabo kek
                 resposta = esp_serial.readline().decode('utf-8', errors='ignore').strip()
+                print(f"RESPOSTA DA ESP32: {resposta}")
                 
                 if resposta:
                     agora = time.time()

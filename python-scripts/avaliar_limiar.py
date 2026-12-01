@@ -2,7 +2,7 @@
 """
 avaliar_limiar.py
 -----------------
-Este script é o "auditor estatístico" do TCC. Ele analisa o banco de imagens para:
+Este script é o "auditor estatístico". Ele analisa o banco de imagens para:
 1. Provar matematicamente qual deve ser o limiar (Threshold).
 2. Justificar a matriz de Pesos Regionais (descobrindo o queixo como fonte de ruído).
 3. Comparar o "Efeito Sopa" (Centroide) contra a precisão do (Nearest Neighbor/Amostra).
@@ -287,7 +287,27 @@ def main():
             resultados[(nome_v, clf)] = r
             Dmats[(nome_v, clf)] = (D, None)
 
-    print("Auditoria Estatística do Limiar Finalizada. Pronto para apresentar.")
+    print("\n" + "="*50)
+    print(" RESULTADOS DA AUDITORIA DE LIMIAR (FAR / FRR)")
+    print("="*50)
+    
+    for (nome_v, clf), r in resultados.items():
+        s_g = r["loo"]["s_g"] # Distâncias dos Genuínos (Donos)
+        s_i = r["loo"]["s_i"] # Distâncias dos Impostores
+        
+        # Chama a função que você já criou para calcular a gangorra de erros
+        T, far, frr = curvas(s_g, s_i)
+        
+        # Encontra o EER (Ponto de cruzamento perfeito entre FAR e FRR)
+        eer_idx = np.argmin(np.abs(far - frr))
+        eer_val = (far[eer_idx] + frr[eer_idx]) / 2
+        limiar_ideal = T[eer_idx]
+        
+        print(f"\n[ {nome_v} | Modo: {clf.upper()} ]")
+        print(f" -> Taxa de Erro (EER): {eer_val*100:.2f}%")
+        print(f" -> LIMIAR MATEMÁTICO IDEAL: {limiar_ideal:.4f}")
+
+    print("\nAuditoria Estatística do Limiar Finalizada. Pronto para apresentar.")
 
 if __name__ == "__main__":
     main()
