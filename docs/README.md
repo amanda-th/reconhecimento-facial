@@ -53,7 +53,8 @@ Como boa parte do que está documentado aqui nasceu de coisas que deram errado e
 | Imagem enviada à ESP32 | 64x64 pixels (4096 bytes) |
 | Vetor de características por foto | 1475 números (25 regiões x 59 padrões) |
 | Distância de comparação | Qui-Quadrado ponderado, vizinho mais próximo |
-| Limiar de decisão | 12,6 |
+| Limiar de decisão | 10,36 (ponto de EER da configuração final) |
+| Banco de rostos | 5 pessoas, 60 amostras |
 | Velocidade da Serial | 460800 baud |
 | Confirmações seguidas para abrir a porta | 3 |
 
@@ -99,11 +100,32 @@ Para quem está vendo o sistema pela primeira vez, este é o "filme" completo de
 | 4 | PC → ESP | O PC envia o caractere `S` e os 4096 bytes pela Serial. |
 | 5 | ESP principal (Core 0) | A tarefa de I/O junta os bytes e "toca a campainha" para o Core 1. |
 | 6 | ESP principal (Core 1) | Imagem integral → MB-LBP → histogramas 5x5 → normalização L1. |
-| 7 | ESP principal (Core 1) | Compara o vetor com cada uma das 77 amostras (Qui-Quadrado ponderado) e guarda a menor distância. |
-| 8 | ESP principal | Se a menor distância for ≤ 12,6, o veredito é "reconhecido". Envia o `bool` por ESP-NOW e responde ao PC por texto. |
+| 7 | ESP principal (Core 1) | Compara o vetor com cada uma das 60 amostras (Qui-Quadrado ponderado) e guarda a menor distância. |
+| 8 | ESP principal | Se a menor distância for ≤ 10,36, o veredito é "reconhecido". Envia o `bool` por ESP-NOW e responde ao PC por texto. |
 | 9 | ESP atuadora | A cada "reconhecido" soma 1 no contador; ao chegar em 3 seguidos, abre a porta. Um "negado" zera o contador. |
 | 10 | ESP atuadora | A máquina de estados abre, mantém aberta por 5 s, fecha e entra em cooldown de 3 s. |
 | 11 | PC | A tela mostra o nome, a distância e a fase da porta; o resultado é gravado no CSV. |
+
+### 3.2 O papel da ESP32 principal
+
+A ESP32 principal é o "cérebro" do sistema: é ela que decide quem é a pessoa. O núcleo 0 só lê a Serial e monta a imagem; o núcleo 1 dorme até ser avisado e então faz toda a visão computacional, compara o resultado com cada amostra do banco (guardado na Flash) e decide se a menor distância está abaixo do limiar. O veredito segue em dois caminhos: texto para o PC (nome e distância) e um `bool` por ESP-NOW para a ESP32 atuadora.
+
+[![](https://mermaid.ink/img/pako:eNp9lM1u00AQx19lNAeUQmzW8UcSiw_RiC-ppKYJoiJboYl3m6xqe6Ndu6SUSr3yDnBBnLhyQOJI36RPguxQlEJgT7bG85_f_Mezp5hqITHGw0y_SedkShhvc8MLAIBkMOGYDKCVUu4uTrbuTM3teyqnmcwhCpZRAKnOYUwF3ICxUbOZ5XgAjnPvHcfL8w-jy_OPcAsC1o9gelJK2-S_GG23IYhYjzGYUiU4voO9_auStprODC3m8HCUTDg-HCV-BxZGFalaUMbx4OrD-ghlZFoqXawxXxMZsAnH4cX3NJMaGPz4BnvLMdkjaC2M0kYJEhK8rT9k67O3P-G4c_EFCKw0ijKQkOuiJCBYd6BpqWVlDmkdtX9qyUJsJvPWyLyaLDE6_Yuts4ntX203I6t1PReerhhVUcqZaYyr5wJJZ8Kx48KzbWdnO4FWevFVqJm2wIAg7G2qlnRWmf6Eo-_CY1NzhcswBi_ohnBMmTbSQmtno4-Jv8oOJhwDF55XynlekTAkNCx0IWTztISIAeXaloZWf4m4CXchl4U2IJQtLz4VqSJoec5wuLFMsCoTnnIUN-Hy_WfwWNuP4D7Hs__M49HOg9GTSYvjo4zsPIYpFal-bbQttXXnDckaGSxXPR9mmkrLcesax94-OC5wpGNlCVpVVk9zqEt1eDKmI7nFEdya0fsLAJwmEFwF1iCT8Nc-lXJZ6hgKnUuQa57U65MMdl-Mr6_qmke_JaZaZ7DQpt4tZ7j7sk59MBj_XjMqKxLaEMcDbOPMKIFxaSrZxlyanOpXPK01OZZzmUuOMXA0UlRLR5A5clKdacORF2fYxgUVr7TOrySMrmZzjA8ps7IJYnyKS4w7XuR6HZ95rMv8buB7YRtPMA6Z2-8zFvYjFrJ-1-uetfFtI-e53TDs9fp-z2dBEIWh10YpVKnNs9VN1lxoZz8BoCVwMw?type=png)](https://mermaid.live/edit#pako:eNp9lM9u00AQxl9lNAeUQmz8n8SCIhq1gJQGt0lFRbZCE-82WdX2Rrt2SSmVuPIOcEGcuHJA4kjfpE-C7FCU0sCebI3nm99849lzTBUXGONxpt6kM9IljLaYZgUAQNIbM0x60Eopt-dnGw8n-v6mzGkqcoiCRRRAqnIYUQF3YKTldGoYHoFlbb5jePX-4_Dq_Se4B4HTjWByVgrT5B8Mt9oQRE7HcWBCFWf4DvYPr0uaajLVNJ_B9jAZM9weJr4Hcy2LVM4pY3h0_WF9uNQiLaUqVphviPScMcPB5Y80Ewoc-Pkd9hcjMifQmmuptOTEBbgbf8nWZ_9wzLB_-RUIjNCSMhCQq6IkIFh1oGmpZUQOaR01f2uJgq8nc1fI3Jos0Sq9xeatY_tX283Ial3XhudLRlmUYqob4-q5QOKNGXo27G5Z_a0EWunlNy6nyoADBGFnXbXEW2b6Y4a-DU91zRUuwhjc4EEIp5QpLQy0-mt9TPxldjBmGNiwV0lrryKuiSuYq4KL5mkBkQOUK1NqWv4l_C48glwUSgOXprz8XKSSoOVag8HaMsGyTHjOkN-Fqw9fwHXafgSPGV78Zx47_SfDZ-MWw52MzCyGCRWpeq2VKZWxZw3JChkslj0fZ4pKw3DjBsf-IVg2MKRTaQhaVVZPc6BKeXw2ohOxwRDsmtG9BQBWEwiuAyuQSfh7n0qxKFUMhcoFiBVP6vVJei8ORjdXdcWjPxITpTKYK13vljV48bJOfdIb_VkzKiviShPDI2zjVEuOcakr0cZc6JzqVzyvNRmWM5ELhjEw1IJXC4uTPrFSlSnNkBUX2MY5Fa-Uyq8ltKqmM4yPKTOiCWJ8jguMvci3Xc_rdoPADTpdN2rjGcau07G7XceJ3MjzfT-M_Is2vm3kXPtBGHY6Xb_jO0EQhaHbRsFlqfTu8iZrLrSLX6bTcEU)
+
+### 3.3 O ciclo da porta na ESP32 atuadora
+
+A ESP32 atuadora é o "porteiro": ela não sabe quem é a pessoa, só recebe um `bool` e executa uma máquina de estados não-bloqueante (sem `delay()` longo, só `millis()` e flags). O callback do rádio apenas conta confirmações e levanta uma flag; quem move a porta é o `loop()`.
+
+[![](https://mermaid.ink/img/pako:eNp9k91q20AQhV9lmCunSGZlWf7Zi4ISu7SQxEWEFlqVsNVO5aWSxqwkN43xO_kZ_GRFcu26ifDl7pz59sxZZoMJa0KJZaUqmhmVWpW760Fs4wIA4Oubb-C6b-EhCu9vwlkIEr4zV9Arya4ZKAex3zlwO5_BmmxO2ZKvjr2nngZwt_g0v58tHj-GUfgYXkcfIpDgg6WEiyUlRjOUlNZGcwkECXOm-VcBmsCHEpI6X1mj-YjuoDWPhNfz6KHxKJwJlEfx39tXLt7Nb96HjY3gn7ZL8GL-lg09U5jEKOCT1-65zxoLSpVmeCarQEHCRaVSyl91yf_S7Cgfoi85qxh6K1O033C7-Hx1IZ0TVNNF1YG9VgYUTMV-9yLDDsypcmbrUprd43Urz92I_Q4dTK3RKCtbk4M52Vw1R9w0kBirJeUUo4QYLen6ydXK_nQTztjGGBdbdHClii_M-RFhuU6XKH-orKS2iHKDTyh9T_TFWAyEJwYjz_OHYwd_oxwGfeF7_mQkgqmYBqNhsHXwueWJ_mQcOEjaVGzvDjvVrtb2D5hVAqc?type=png)](https://mermaid.live/edit#pako:eNp9k91u2kAQhV9lNFekstEaY372opITqFopCZUVNVLqKtp6J2ZV24PWNk2CeCeegSerDIXSxOLSO-d8PnNWu8KENaHEslIVTYxKrcrdZS-2cQEA8P3DD3Ddj3AXhbdX4SQECT-ZK-iUZJcMlIPYbhy4nk5gSTanbM4XB-_R0wBuZt-mt5PZ49cwCh_Dy-hLBBJ8sJRwMafEaIaS0tpoLoEgYc40_y5AE_hQQlLnC2s0H9AttOYn4eU0umsyCmcE5UH89_Rdik_Tq89hEyP4p20TvNl_x4aOKUxiFPAxa_veJ8aCUqUZXskqUJBwUamU8ncu-V-bLeN99SVnFUNnYYrdNVzP7i_OtHOEajqr2rOXyoCCsdhu3nTYgjlOTmKda7N9vXblaRqx3aCDqTUaZWVrcjAnm6vmE1cNJMZqTjnFKCFGS7p-drWyv9yEM7YxxsUaHVyo4oE5PyAs1-kc5ZPKStoNUa7wGaXvia4Yip7wRG_geX5_6OALyn7QFb7njwYiGItxMOgHawdfdzzRHQ0DB0mbiu3N_k0lXDyZFNd_AJ9_A4I)
+
+| Estado | LEDs | Servo | Sai quando |
+| :---- | :---- | :---- | :---- |
+| `TRANCADA` | Vermelho aceso | Solto (pino em LOW) | 3 "reconhecido" seguidos, com cooldown cumprido |
+| `MOVENDO_PARA_ABRIR` | Verde aceso | Vai a 90° (PWM ligado) | Passam 0,8 s |
+| `ABERTA` | Verde aceso | Solto (pino em LOW) | Passam 5 s |
+| `MOVENDO_PARA_FECHAR` | Vermelho aceso | Vai a 0° (PWM ligado) | Passam 0,8 s (então inicia o cooldown de 3 s) |
+
+Regras importantes: fora de `TRANCADA`, os pacotes de rádio são ignorados; em `TRANCADA`, só valem depois de 3 s do último fechamento (cooldown), e um "negado" zera a contagem de confirmações.
 
 ## 4. Fundamentação teórica
 
@@ -217,18 +239,25 @@ A reescrita da arquitetura de classificação foi guiada pelo script de auditori
 **As quatro correções:**
 
 1. **Amostra Mais Próxima (Nearest Neighbor).** Fim dos centroides. O banco passou a guardar **cada foto separadamente**, e o visitante é testado contra todas. Se o Gustavo para na porta com sombra no lado esquerdo, a ESP encontra a foto que também tinha sombra no lado esquerdo e crava a identidade. Em vez de uma chance genérica, ele passa a ter várias chances reais de acerto.
-2. **Padrões Uniformes (256 → 59).** Guardar dezenas de fotos individuais estouraria a memória, então o vetor encolheu de 6400 para **1475** números. Para as 77 fotos atuais: cerca de 444 KB em vez de cerca de 1,9 MB.
+2. **Padrões Uniformes (256 → 59).** Guardar dezenas de fotos individuais estouraria a memória, então o vetor encolheu de 6400 para **1475** números. Para as 60 fotos atuais: cerca de 346 KB em vez de cerca de 1,5 MB.
 3. **Distância Qui-Quadrado.** Substituiu a Euclidiana (onde um único padrão muito frequente "engolia" os detalhes raros, como cantos dos olhos). As distâncias caíram para a faixa de 5 a 15.
 4. **Pesos regionais.** O script mostrou que queixo e barba geravam ruído. Foi criada a matriz `PESOS_REGIAO` no C++: olhos e nariz valem **x2,0**, o queixo vale **x0,2**.
 
 **Como cada correção ajudou** (taxa de erro igual, EER, no teste *leave-one-out* do `avaliar_limiar.py`; menor é melhor):
 
-| Variante | Características | EER |
-| :---- | :---- | :-: |
-| A, centroide | 256 padrões, Euclidiana, média das fotos | 11,7% |
-| A, amostra | 256 padrões, Euclidiana, foto mais próxima | 9,1% |
-| B, amostra | 256 padrões, L1 por região, Qui-Quadrado | 9,1% |
-| **F, amostra (final)** | **59 padrões, L1, Qui-Quadrado + pesos regionais** | **7,8%** |
+| Variante | Características | EER centroide | EER amostra | Limiar do EER (amostra) |
+| :---- | :---- | :-: | :-: | :-: |
+| A | 256 padrões, contagem, Euclidiana | 18,33% | 11,67% | 111,28 |
+| B | 256 padrões, L1 por região, Qui-Quadrado | 13,33% | 8,33% | 17,76 |
+| C | 59 padrões uniformes, L1, Qui-Quadrado | 16,67% | 10,00% | 9,26 |
+| **F (final)** | **C + pesos regionais (Qui-Quadrado ponderado)** | 15,00% | **8,33%** | **10,36** |
+
+**Leitura da tabela:**
+
+- A amostra mais próxima vence o centroide nas quatro variantes (de 5,0 a 6,7 pontos percentuais).
+- Passar de 256 para 59 padrões (B para C) piora o EER de 8,33% para 10,00%, mas encolhe o vetor 4,3 vezes (6400 para 1475 números). Os pesos regionais (F) recuperam os 8,33% com o vetor pequeno.
+- Em relação à variante de partida (A, centroide, 18,33%), a configuração final reduz o EER em mais da metade.
+- O limiar que iguala FAR e FRR na configuração final é **10,36**, valor usado no firmware. (As escalas dos limiares mudam de variante para variante, por isso só o da F importa para o sistema.)
 
 ![Curvas de avaliação do limiar](../data/curvas_limiar.png)
 
@@ -274,11 +303,11 @@ Os commits ajudam a situar as fases no calendário (as fases se sobrepõem, e as
 | Bins por região | 59 (58 uniformes + 1 de ruído) | `esp-main.ino` |
 | Tamanho do vetor | 1475 `float` | `esp-main.ino` |
 | Distância | Qui-Quadrado ponderado | `esp-main.ino` |
-| **Limiar** | **12,6** | `esp-main.ino` (`threshold`) |
+| **Limiar** | **10,36** | `esp-main.ino` (`threshold`) |
 | Tarefas FreeRTOS | `RxTask` (Core 0, prioridade 1), `ProcTask` (Core 1, prioridade 2) | `esp-main.ino` |
 | Confirmações para abrir | 3 seguidas | `esp-secundaria.ino` |
 | Movimento do servo / porta aberta / cooldown | 0,8 s / 5 s / 3 s | `esp-secundaria.ino` e `cam.py` |
-| Banco atual | 11 pessoas, 77 amostras | `banco_rostos.h` |
+| Banco atual | 5 pessoas, 60 amostras | `banco_rostos.h` |
 
 ## 7. Hardware e esquema elétrico
 
@@ -301,7 +330,7 @@ O servomotor e a estabilização elétrica são montados na protoboard.
 
 ### 7.3 Consumo de memória do banco
 
-Para comportar os vetores da *Amostra Mais Próxima*, o firmware principal deve ser gravado com o esquema de partição **Huge APP**. Cada amostra ocupa 1475 x 4 bytes = 5900 bytes; 77 amostras ocupam cerca de 444 KB de Flash.
+Para comportar os vetores da *Amostra Mais Próxima*, o firmware principal deve ser gravado com o esquema de partição **Huge APP**. Cada amostra ocupa 1475 x 4 bytes = 5900 bytes; 60 amostras ocupam cerca de 346 KB de Flash.
 
 ## 8. Estrutura do repositório
 
@@ -401,7 +430,7 @@ Todo limiar é um compromisso entre dois erros:
 - **FRR** (*False Rejection Rate*): pessoas cadastradas barradas. Cresce quando o limiar é rígido (baixo).
 - **EER** (*Equal Error Rate*): o ponto onde as duas curvas se cruzam. É o limiar "equilibrado".
 
-O `avaliar_limiar.py` calcula essas curvas para cada variante do algoritmo e a **escolha do limiar sai de dados**, não de palpite. O valor em uso no firmware é **12,6**, e as distâncias observadas no log ficam em torno de 8 a 14, o que faz sentido para essa escala.
+O `avaliar_limiar.py` calcula essas curvas para cada variante do algoritmo e a **escolha do limiar sai de dados**, não de palpite. Para a configuração final (variante F, amostra mais próxima), o EER é de 8,33% e o limiar correspondente é **10,36**, que é o valor em uso no firmware. As distâncias observadas no log ficam em torno de 7,5 a 15,5, o que faz sentido para essa escala.
 
 ## 11. Material de apoio: slides e animação
 
@@ -453,7 +482,7 @@ Ao vivo, o FPS importa e a varredura em saltos de 15% é mais leve. Em lote, nã
 Para enviar 4096 bytes em ~89 ms em vez de ~355 ms.
 
 **Como o limiar foi escolhido?**
-Pelo EER, no `avaliar_limiar.py`: o ponto em que a taxa de impostores aceitos é igual à de pessoas cadastradas barradas.
+Pelo EER, no `avaliar_limiar.py`: o ponto em que a taxa de impostores aceitos é igual à de pessoas cadastradas barradas. Para a configuração final, esse ponto é 10,36.
 
 ## 14. Considerações finais
 
