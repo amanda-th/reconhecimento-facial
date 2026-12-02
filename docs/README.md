@@ -106,6 +106,27 @@ Para quem está vendo o sistema pela primeira vez, este é o "filme" completo de
 | 10 | ESP atuadora | A máquina de estados abre, mantém aberta por 5 s, fecha e entra em cooldown de 3 s. |
 | 11 | PC | A tela mostra o nome, a distância e a fase da porta; o resultado é gravado no CSV. |
 
+### 3.2 O papel da ESP32 principal
+
+A ESP32 principal é o "cérebro" do sistema: é ela que decide quem é a pessoa. O núcleo 0 só lê a Serial e monta a imagem; o núcleo 1 dorme até ser avisado e então faz toda a visão computacional, compara o resultado com cada amostra do banco (guardado na Flash) e decide se a menor distância está abaixo do limiar. O veredito segue em dois caminhos: texto para o PC (nome e distância) e um `bool` por ESP-NOW para a ESP32 atuadora.
+
+[![](https://mermaid.ink/img/pako:eNp9lM1u00AQx19lNAeUQmzW8UcSiw_RiC-ppKYJoiJboYl3m6xqe6Ndu6SUSr3yDnBBnLhyQOJI36RPguxQlEJgT7bG85_f_Mezp5hqITHGw0y_SedkShhvc8MLAIBkMOGYDKCVUu4uTrbuTM3teyqnmcwhCpZRAKnOYUwF3ICxUbOZ5XgAjnPvHcfL8w-jy_OPcAsC1o9gelJK2-S_GG23IYhYjzGYUiU4voO9_auStprODC3m8HCUTDg-HCV-BxZGFalaUMbx4OrD-ghlZFoqXawxXxMZsAnH4cX3NJMaGPz4BnvLMdkjaC2M0kYJEhK8rT9k67O3P-G4c_EFCKw0ijKQkOuiJCBYd6BpqWVlDmkdtX9qyUJsJvPWyLyaLDE6_Yuts4ntX203I6t1PReerhhVUcqZaYyr5wJJZ8Kx48KzbWdnO4FWevFVqJm2wIAg7G2qlnRWmf6Eo-_CY1NzhcswBi_ohnBMmTbSQmtno4-Jv8oOJhwDF55XynlekTAkNCx0IWTztISIAeXaloZWf4m4CXchl4U2IJQtLz4VqSJoec5wuLFMsCoTnnIUN-Hy_WfwWNuP4D7Hs__M49HOg9GTSYvjo4zsPIYpFal-bbQttXXnDckaGSxXPR9mmkrLcesax94-OC5wpGNlCVpVVk9zqEt1eDKmI7nFEdya0fsLAJwmEFwF1iCT8Nc-lXJZ6hgKnUuQa57U65MMdl-Mr6_qmke_JaZaZ7DQpt4tZ7j7sk59MBj_XjMqKxLaEMcDbOPMKIFxaSrZxlyanOpXPK01OZZzmUuOMXA0UlRLR5A5clKdacORF2fYxgUVr7TOrySMrmZzjA8ps7IJYnyKS4w7XuR6HZ95rMv8buB7YRtPMA6Z2-8zFvYjFrJ-1-uetfFtI-e53TDs9fp-z2dBEIWh10YpVKnNs9VN1lxoZz8BoCVwMw?type=png)](https://mermaid.live/edit#pako:eNp9lM9u00AQxl9lNAeUQmz8n8SCIhq1gJQGt0lFRbZCE-82WdX2Rrt2SSmVuPIOcEGcuHJA4kjfpE-C7FCU0sCebI3nm99849lzTBUXGONxpt6kM9IljLaYZgUAQNIbM0x60Eopt-dnGw8n-v6mzGkqcoiCRRRAqnIYUQF3YKTldGoYHoFlbb5jePX-4_Dq_Se4B4HTjWByVgrT5B8Mt9oQRE7HcWBCFWf4DvYPr0uaajLVNJ_B9jAZM9weJr4Hcy2LVM4pY3h0_WF9uNQiLaUqVphviPScMcPB5Y80Ewoc-Pkd9hcjMifQmmuptOTEBbgbf8nWZ_9wzLB_-RUIjNCSMhCQq6IkIFh1oGmpZUQOaR01f2uJgq8nc1fI3Jos0Sq9xeatY_tX283Ial3XhudLRlmUYqob4-q5QOKNGXo27G5Z_a0EWunlNy6nyoADBGFnXbXEW2b6Y4a-DU91zRUuwhjc4EEIp5QpLQy0-mt9TPxldjBmGNiwV0lrryKuiSuYq4KL5mkBkQOUK1NqWv4l_C48glwUSgOXprz8XKSSoOVag8HaMsGyTHjOkN-Fqw9fwHXafgSPGV78Zx47_SfDZ-MWw52MzCyGCRWpeq2VKZWxZw3JChkslj0fZ4pKw3DjBsf-IVg2MKRTaQhaVVZPc6BKeXw2ohOxwRDsmtG9BQBWEwiuAyuQSfh7n0qxKFUMhcoFiBVP6vVJei8ORjdXdcWjPxITpTKYK13vljV48bJOfdIb_VkzKiviShPDI2zjVEuOcakr0cZc6JzqVzyvNRmWM5ELhjEw1IJXC4uTPrFSlSnNkBUX2MY5Fa-Uyq8ltKqmM4yPKTOiCWJ8jguMvci3Xc_rdoPADTpdN2rjGcau07G7XceJ3MjzfT-M_Is2vm3kXPtBGHY6Xb_jO0EQhaHbRsFlqfTu8iZrLrSLX6bTcEU)
+
+### 3.3 O ciclo da porta na ESP32 atuadora
+
+A ESP32 atuadora é o "porteiro": ela não sabe quem é a pessoa, só recebe um `bool` e executa uma máquina de estados não-bloqueante (sem `delay()` longo, só `millis()` e flags). O callback do rádio apenas conta confirmações e levanta uma flag; quem move a porta é o `loop()`.
+
+[![](https://mermaid.ink/img/pako:eNp9k91q20AQhV9lmCunSGZlWf7Zi4ISu7SQxEWEFlqVsNVO5aWSxqwkN43xO_kZ_GRFcu26ifDl7pz59sxZZoMJa0KJZaUqmhmVWpW760Fs4wIA4Oubb-C6b-EhCu9vwlkIEr4zV9Arya4ZKAex3zlwO5_BmmxO2ZKvjr2nngZwt_g0v58tHj-GUfgYXkcfIpDgg6WEiyUlRjOUlNZGcwkECXOm-VcBmsCHEpI6X1mj-YjuoDWPhNfz6KHxKJwJlEfx39tXLt7Nb96HjY3gn7ZL8GL-lg09U5jEKOCT1-65zxoLSpVmeCarQEHCRaVSyl91yf_S7Cgfoi85qxh6K1O033C7-Hx1IZ0TVNNF1YG9VgYUTMV-9yLDDsypcmbrUprd43Urz92I_Q4dTK3RKCtbk4M52Vw1R9w0kBirJeUUo4QYLen6ydXK_nQTztjGGBdbdHClii_M-RFhuU6XKH-orKS2iHKDTyh9T_TFWAyEJwYjz_OHYwd_oxwGfeF7_mQkgqmYBqNhsHXwueWJ_mQcOEjaVGzvDjvVrtb2D5hVAqc?type=png)](https://mermaid.live/edit#pako:eNp9k91u2kAQhV9lNFekstEaY372opITqFopCZUVNVLqKtp6J2ZV24PWNk2CeCeegSerDIXSxOLSO-d8PnNWu8KENaHEslIVTYxKrcrdZS-2cQEA8P3DD3Ddj3AXhbdX4SQECT-ZK-iUZJcMlIPYbhy4nk5gSTanbM4XB-_R0wBuZt-mt5PZ49cwCh_Dy-hLBBJ8sJRwMafEaIaS0tpoLoEgYc40_y5AE_hQQlLnC2s0H9AttOYn4eU0umsyCmcE5UH89_Rdik_Tq89hEyP4p20TvNl_x4aOKUxiFPAxa_veJ8aCUqUZXskqUJBwUamU8ncu-V-bLeN99SVnFUNnYYrdNVzP7i_OtHOEajqr2rOXyoCCsdhu3nTYgjlOTmKda7N9vXblaRqx3aCDqTUaZWVrcjAnm6vmE1cNJMZqTjnFKCFGS7p-drWyv9yEM7YxxsUaHVyo4oE5PyAs1-kc5ZPKStoNUa7wGaXvia4Yip7wRG_geX5_6OALyn7QFb7njwYiGItxMOgHawdfdzzRHQ0DB0mbiu3N_k0lXDyZFNd_AJ9_A4I)
+
+| Estado | LEDs | Servo | Sai quando |
+| :---- | :---- | :---- | :---- |
+| `TRANCADA` | Vermelho aceso | Solto (pino em LOW) | 3 "reconhecido" seguidos, com cooldown cumprido |
+| `MOVENDO_PARA_ABRIR` | Verde aceso | Vai a 90° (PWM ligado) | Passam 0,8 s |
+| `ABERTA` | Verde aceso | Solto (pino em LOW) | Passam 5 s |
+| `MOVENDO_PARA_FECHAR` | Vermelho aceso | Vai a 0° (PWM ligado) | Passam 0,8 s (então inicia o cooldown de 3 s) |
+
+Regras importantes: fora de `TRANCADA`, os pacotes de rádio são ignorados; em `TRANCADA`, só valem depois de 3 s do último fechamento (cooldown), e um "negado" zera a contagem de confirmações.
+
 ## 4. Fundamentação teórica
 
 ### 4.1 Processamento de Imagens e extração de características
