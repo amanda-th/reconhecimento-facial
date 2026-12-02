@@ -966,7 +966,7 @@ h3 {
       <rect height="34" rx="9" width="226" x="422" y="273">
       </rect>
       <text x="535" y="290">
-       &chi;&sup2; ponderado &times; 77 amostras
+       &chi;&sup2; ponderado &times; 60 amostras
       </text>
      </g>
      <g class="hid" id="grid">
@@ -981,7 +981,7 @@ h3 {
      <rect fill="var(--gold)" height="10" id="scan" rx="5" width="0" x="528" y="372">
      </rect>
      <text class="note" x="528" y="400">
-      limiar 12,6 &middot; quem passa?
+      limiar 10,36 &middot; quem passa?
      </text>
      <g class="chip" id="ver">
       <rect height="40" rx="9" width="226" x="422" y="408">
@@ -991,7 +991,7 @@ h3 {
       </text>
      </g>
      <text class="note" text-anchor="middle" x="535" y="472">
-      77 fotos de 11 pessoas no banco_rostos.h
+      60 fotos de 5 pessoas no banco_rostos.h
      </text>
      <!-- ESP atuadora -->
      <g class="chip" id="r0">
@@ -1090,7 +1090,7 @@ h3 {
        EER: onde as duas se cruzam
       </text>
       <text class="big" id="eer" style="opacity:0;transition:opacity .5s" x="430" y="392">
-       limiar &asymp; 12,6
+       limiar &asymp; 10,36
       </text>
       <text class="note" x="430" y="430">
        curvas ilustrativas
@@ -1154,7 +1154,7 @@ h3 {
      <i>
       &rarr;
      </i>
-     limiar 12,6
+     limiar 10,36
     </span>
    </div>
    <div class="bar" style="margin-top:0">
@@ -1228,10 +1228,10 @@ h3 {
         <b>
          N&uacute;cleo 1:
         </b>
-        imagem integral, MB-LBP, 1475 n&uacute;meros e dist&acirc;ncia &chi;&sup2; ponderada contra as 77 amostras.
+        imagem integral, MB-LBP, 1475 n&uacute;meros e dist&acirc;ncia &chi;&sup2; ponderada contra as 60 amostras.
        </li>
        <li>
-        Se a menor dist&acirc;ncia for at&eacute; 12,6, &eacute; algu&eacute;m cadastrado.
+        Se a menor dist&acirc;ncia for at&eacute; 10,36, &eacute; algu&eacute;m cadastrado.
        </li>
       </ul>
       <p class="lnk">
@@ -1311,7 +1311,7 @@ h3 {
      <div class="body">
       <ul>
        <li>
-        Guarda 77 amostras de 11 pessoas (1475 floats cada), os nomes e a tabela TAB59 do MB-LBP.
+        Guarda 60 amostras de 5 pessoas (1475 floats cada), os nomes e a tabela TAB59 do MB-LBP.
        </li>
        <li>
         &Eacute; gerado, nunca escrito &agrave; m&atilde;o.
@@ -1342,7 +1342,7 @@ h3 {
         Roda s&oacute; no PC, sem placa. Compara as fotos entre si (leave-one-out) e com fotos de teste (--teste).
        </li>
        <li>
-        Calcula FAR, FRR e o EER, e gera as curvas. Dali sai o n&uacute;mero 12,6.
+        Calcula FAR, FRR e o EER, e gera as curvas. Dali sai o n&uacute;mero 10,36.
        </li>
       </ul>
       <p class="lnk">
@@ -1419,7 +1419,7 @@ const code = [
     `resized = cv2.resize(rosto_cortado, (64, 64))\n# gama 0,2 → DoG (σ 1 e 2) → CLAHE\nimg = aplicar_tan_triggs(resized)`,
     `esp_serial.write(b'S')\nesp_serial.write(image_bytes)   # 4096 bytes\n# 460800 baud ≈ 89 ms por imagem`,
     `// Core 0: RxTask   →  xTaskNotifyGive()\n// Core 1: ProcTask →  ulTaskNotifyTake()\nintegralImage[y][x] = pixel + acima + esquerda - canto`,
-    `for (i = 0; i < NUM_AMOSTRAS; i++)\n  dist = calcularDistanciaChi2Ponderada(\n           vetorLBPH_norm, banco_rostos[i]);\nehOAluno = (menorDistancia <= 12.6f);`,
+    `for (i = 0; i < NUM_AMOSTRAS; i++)\n  dist = calcularDistanciaChi2Ponderada(\n           vetorLBPH_norm, banco_rostos[i]);\nehOAluno = (menorDistancia <= 10.36f);`,
     `esp_now_send(macESP2, &dadosEnvio, sizeof(dadosEnvio));\nSerial.printf("ACESSO LIBERADO! Identificado como: %s\\n", ...);\n// PC: if contador_reconhecimento >= 3 → LIBERADO`,
     `if (dadosRecebidos.reconhecido) {\n  contadorReconhecimento++;\n  if (contadorReconhecimento >= FOTOS_NECESSARIAS)\n     solicitarAbertura = true;\n} else { contadorReconhecimento = 0; }`,
     `case TRANCADA: if (solicitarAbertura) { tranca.write(90); ... }\ncase MOVENDO_PARA_ABRIR: if (millis()-t >= 800) ...\ncase ABERTA: if (millis()-t >= 5000) ... fecha`
@@ -1441,7 +1441,7 @@ const S = [
             await sleep(90);
         }
         on('ver', ok ? 'good' : 'bad');
-        txt('verT', ok ? `${w.d} ≤ 12,6 → é o(a) ${w.n}` : `${w.d} > 12,6 → desconhecido`);
+        txt('verT', ok ? `${w.d} ≤ 10,36 → é o(a) ${w.n}` : `${w.d} > 10,36 → desconhecido`);
         await sleep(500);
     },
     async () => {
@@ -1514,13 +1514,13 @@ const T = [
     ['Recorta, encolhe e limpa a luz', 'O rosto vira uma tabela de 64×64 em tons de cinza. Em seguida o Tan & Triggs tira o efeito de sombra e de luz forte, para o computador comparar só a textura.', 'cam.py · aplicar_tan_triggs'],
     ['Pelo cabo USB', 'O Python manda a letra S (“começou uma imagem”) e depois 4096 bytes, um por pixel. A 460800 baud isso leva uns 89 ms.', 'cam.py · esp_serial.write'],
     ['A ESP principal transforma a foto em números', 'Um núcleo só recebe os bytes; o outro faz as contas. Primeiro a imagem integral, depois o MB-LBP, que dá a cada pixel um código de textura. A foto vira 25 histogramas de 59 barras: 1475 números.', 'esp-main.ino · processImageTask'],
-    ['Compara com as 77 fotos do banco', 'Para cada amostra ela calcula a distância χ², dando mais peso a olhos e nariz. Vale a menor. Se for até 12,6, é alguém cadastrado.', 'esp-main.ino · calcularDistanciaChi2Ponderada'],
+    ['Compara com as 60 fotos do banco', 'Para cada amostra ela calcula a distância χ², dando mais peso a olhos e nariz. Vale a menor. Se for até 10,36, é alguém cadastrado.', 'esp-main.ino · calcularDistanciaChi2Ponderada'],
     ['Duas respostas saem ao mesmo tempo', 'Pelo USB volta um texto para o Python, que confirma e registra. Pelo rádio (ESP-NOW) vai só um verdadeiro ou falso para a ESP atuadora.', 'esp-main.ino · esp_now_send'],
     ['Três acertos seguidos, ou nada', 'Os dois lados contam. Só depois de 3 reconhecimentos seguidos a porta é pedida. Um único erro zera o contador, e isso protege contra o falso positivo.', 'esp-secundaria.ino · OnDataRecv'],
     ['A máquina de estados abre a porta', 'Sem delay: o loop confere o relógio a cada 10 ms. Trancada, abrindo (0,8 s), aberta (5 s), fechando (0,8 s) e cooldown de 3 s. O servo é desligado entre os movimentos, para não tremer.', 'esp-secundaria.ino · loop()']
 ];
 // ===== Curvas ilustrativas FAR, FRR e EER =====
-const RX = t => 446 + t / 30 * 184, sg = (t, s) => 1 / (1 + Math.exp(-s * (t - 12.6) / 2.2)), cv = s => { let d = ''; for (let t = 0; t <= 30; t += .5)
+const RX = t => 446 + t / 30 * 184, sg = (t, s) => 1 / (1 + Math.exp(-s * (t - 10.36) / 2.2)), cv = s => { let d = ''; for (let t = 0; t <= 30; t += .5)
     d += (t ? 'L' : 'M') + RX(t).toFixed(1) + ' ' + (270 - sg(t, s) * 134).toFixed(1); return d; };
 $('farP').setAttribute('d', cv(1));
 $('frrP').setAttribute('d', cv(-1));
@@ -1550,7 +1550,7 @@ S.unshift(async () => {
     on('c3');
     show('grid');
     on('ver', 'good');
-    txt('verT', '77 amostras guardadas');
+    txt('verT', '60 amostras guardadas');
     await sleep(700);
 }, async () => {
     show('roc');
@@ -1559,7 +1559,7 @@ S.unshift(async () => {
     txt('csv', 'leave-one-out + pasta --teste');
     ['farP', 'frrP'].forEach(i => { const p = $(i); p.style.transition = A ? 'stroke-dashoffset 1.6s ease-out' : 'none'; void p.getBoundingClientRect(); p.style.strokeDashoffset = 0; });
     await sleep(1800);
-    const x = RX(12.6);
+    const x = RX(10.36);
     $('mk').setAttribute('x1', x);
     $('mk').setAttribute('x2', x);
     $('mkc').setAttribute('cx', x);
@@ -1569,7 +1569,7 @@ S.unshift(async () => {
     $('eer').style.opacity = 1;
     await sleep(600);
 });
-T.unshift(['Antes de tudo: cadastrar a pessoa', 'O cadastrar_pessoa.py usa a mesma cadeia da porta (Haar, 64×64, Tan & Triggs), para a foto de hoje poder ser comparada com a de amanhã. Cada tecla c salva uma foto. No fim, ele calcula os 1475 números de cada foto e escreve tudo no banco_rostos.h, que você grava na ESP32. Não há médias: cada foto é uma amostra (77 no projeto).', 'cadastrar_pessoa.py · partes 1, 2 e 3'], ['Escolher o limiar com método', 'Em vez de ajustar “no olho”, o avaliar_limiar.py mede dois erros: o FAR (impostor que entra) e o FRR (pessoa cadastrada barrada). Subir o limiar reduz um e aumenta o outro. Onde as curvas se cruzam está o EER, e dali sai a escolha do 12,6. Atenção: o leave-one-out usa as fotos do cadastro e é otimista; vale mais o teste com fotos de outro dia e outra luz.', 'avaliar_limiar.py · leave-one-out e --teste']);
+T.unshift(['Antes de tudo: cadastrar a pessoa', 'O cadastrar_pessoa.py usa a mesma cadeia da porta (Haar, 64×64, Tan & Triggs), para a foto de hoje poder ser comparada com a de amanhã. Cada tecla c salva uma foto. No fim, ele calcula os 1475 números de cada foto e escreve tudo no banco_rostos.h, que você grava na ESP32. Não há médias: cada foto é uma amostra (60 no projeto).', 'cadastrar_pessoa.py · partes 1, 2 e 3'], ['Escolher o limiar com método', 'Em vez de ajustar “no olho”, o avaliar_limiar.py mede dois erros: o FAR (impostor que entra) e o FRR (pessoa cadastrada barrada). Subir o limiar reduz um e aumenta o outro. Onde as curvas se cruzam está o EER, e dali sai a escolha do 10,36. Atenção: o leave-one-out usa as fotos do cadastro e é otimista; vale mais o teste com fotos de outro dia e outra luz.', 'avaliar_limiar.py · leave-one-out e --teste']);
 code.unshift(`if key == ord('c'):\n  cv2.imwrite(pasta_processadas/arq, imagem_processada)\nvetor = extrair_lbph(img)        # 25 × 59 = 1475\nf.write("const float banco_rostos[][1475] = {...}")`, `python3 avaliar_limiar.py --teste fotos_teste\n# FAR = impostores que passam\n# FRR = pessoas cadastradas barradas\n# EER = ponto em que FAR = FRR  →  T_EER`);
 // ===== Navegação entre etapas e controles =====
 const dots = $('dots');
@@ -1644,8 +1644,8 @@ fly = function (path, label, col, ms) {
     });
 };
 let cells = '';
-for (let i = 0; i < 77; i++)
-    cells += `<rect x="${(528 + i * 1.55).toFixed(2)}" y="372" width="1.3" height="10" fill="var(--line)"/>`;
+for (let i = 0; i < 60; i++)
+    cells += `<rect x="${(528 + i * 1.99).toFixed(2)}" y="372" width="1.7" height="10" fill="var(--line)"/>`;
 $('pk').insertAdjacentHTML('beforebegin', `<rect class="sl" x="99" y="106" width="180" height="3" rx="1.5" fill="#f1b732" opacity=".55"/><g id="smp">${cells}</g><rect id="tbar" x="772" y="0" width="0" height="4" rx="2" fill="#f1b732"/><circle cx="905" cy="468" r="6" fill="#03452e"/><line id="arm" x1="905" y1="468" x2="931" y2="468" stroke="#f1b732" stroke-width="5" stroke-linecap="round" style="transform-origin:905px 468px;transition:transform .9s cubic-bezier(.4,0,.2,1)"/>`);
 $('scan').style.display = 'none';
 const r0 = reset;
@@ -1677,7 +1677,7 @@ S[7] = async () => {
     act('c4');
     const w = who(), cs = [...$('smp').children], best = ok ? 31 : 52, dd = i => i === best ? w.d : w.d + 4 + Math.abs(Math.sin(i * 1.7)) * 24 + (i % 7);
     let mn = 1e9, bi = 0, pv = -1;
-    for (let i = 0; i < 77; i++) {
+    for (let i = 0; i < 60; i++) {
         const d = dd(i);
         if (d < mn) {
             mn = d;
@@ -1697,7 +1697,7 @@ S[7] = async () => {
     ping('dist');
     on('ver', ok ? 'good' : 'bad');
     ping('ver');
-    txt('verT', ok ? `${w.d} ≤ 12,6 → é o(a) ${w.n}` : `${w.d} > 12,6 → desconhecido`);
+    txt('verT', ok ? `${w.d} ≤ 10,36 → é o(a) ${w.n}` : `${w.d} > 10,36 → desconhecido`);
     await sleep(600);
 };
 S[10] = async () => {
